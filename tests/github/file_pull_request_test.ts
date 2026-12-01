@@ -205,6 +205,7 @@ class ReconciliationClient implements GitHubClient {
   failCreate = false;
   failUpdate = false;
   failCleanup = false;
+  defaultBranch = "main";
   atomicErrors?: readonly unknown[];
   atomicHttpError?: GitHubRequestError;
   cleanupErrors?: readonly unknown[];
@@ -346,7 +347,7 @@ class ReconciliationClient implements GitHubClient {
         return {
           name: "sample",
           node_id: "repository-id",
-          default_branch: "main",
+          default_branch: this.defaultBranch,
           topics: [],
           visibility: "private",
         };
@@ -1555,6 +1556,8 @@ async function withCli(
     ) => Promise<void>;
     /** Run a one-shot hook immediately before the next apply-time recheck. */
     onRecheck: (hook: () => void) => void;
+    /** Run a one-shot hook after the next successful apply-time recheck. */
+    afterRecheck: (hook: () => void) => void;
     run: (
       args: readonly string[],
     ) => Promise<
@@ -1568,6 +1571,7 @@ async function withCli(
 ) {
   const root = await Deno.makeTempDir();
   let recheckHook: (() => void) | undefined;
+  let afterRecheckHook: (() => void) | undefined;
   const githubRuntime = createGitHubRuntime({
     token: "test-token",
     fetch: async (input, init) => {
@@ -1599,7 +1603,10 @@ async function withCli(
       const hook = recheckHook;
       recheckHook = undefined;
       hook?.();
-      return await githubRuntime.recheck(...args);
+      await githubRuntime.recheck(...args);
+      const after = afterRecheckHook;
+      afterRecheckHook = undefined;
+      after?.();
     },
   };
   try {
@@ -1609,6 +1616,9 @@ async function withCli(
       root,
       onRecheck: (hook) => {
         recheckHook = hook;
+      },
+      afterRecheck: (hook) => {
+        afterRecheckHook = hook;
       },
       configure: async (files, labels = []) => {
         await Deno.writeTextFile(
@@ -1856,6 +1866,12 @@ const managedPathChanges: readonly {
     advance: { "A.md": "edited concurrently" },
   },
   {
+    name: "exact (already compliant, no operation)",
+    initial: { "A.md": "A", "B.md": "old" },
+    files: [fileA, fileB],
+    advance: { "A.md": "edited concurrently" },
+  },
+  {
     name: "exists",
     initial: { "E.md": "seed" },
     files: [{ path: "E.md", ensure: "exists", content: "seed" }, fileA],
@@ -1904,6 +1920,78 @@ for (const scenario of managedPathChanges) {
     },
   );
 }
+
+Deno.test("CLI fresh apply keeps compliant managed files when rebasing past an unmanaged commit", async () => {
+  const client = new ReconciliationClient({ "A.md": "A", "B.md": "old" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA, fileB]);
+    onRecheck(() =>
+      client.advanceTarget({
+        ...client.files("main"),
+        "config/app.test.yaml": "changed",
+      })
+    );
+    const applied = await run(["apply"]);
+    assertEquals(applied.code, 0);
+    assertEquals(onlyRepository(applied.report).status, "applied");
+    assertEquals(client.files(), {
+      "A.md": "A",
+      "B.md": "B",
+      "config/app.test.yaml": "changed",
+    });
+  });
+});
+
+Deno.test("CLI fresh apply fails without overwriting when a managed path changes after the recheck", async () => {
+  const client = new ReconciliationClient({ "README.md": "readme" });
+  await withCli(client, async ({ configure, onRecheck, afterRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() =>
+      client.advanceTarget({
+        ...client.files("main"),
+        "config/app.test.yaml": "changed",
+      })
+    );
+    afterRecheck(() =>
+      client.advanceTarget({
+        ...client.files("main"),
+        "A.md": "created concurrently",
+      })
+    );
+    const applied = await run(["apply"]);
+    assertEquals(applied.code, 1);
+    const repository = onlyRepository(applied.report);
+    assertEquals(repository.status, "failed");
+    assertEquals(client.pulls, []);
+    assertEquals(client.refs.get("octosmith/reconcile"), undefined);
+    assertEquals(client.files("main")["A.md"], "created concurrently");
+  });
+});
+
+Deno.test("CLI fresh apply still treats a default-branch switch as a conflict", async () => {
+  const client = new ReconciliationClient({ "A.md": "A" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() => {
+      client.refs.set("develop", client.refs.get("main")!);
+      client.defaultBranch = "develop";
+    });
+    const before = client.requests.length;
+    const applied = await run(["apply"]);
+    assertEquals(applied.code, 1);
+    const repository = onlyRepository(applied.report);
+    assertEquals(repository.status, "failed");
+    assertEquals(
+      repository.error,
+      "Resource state changed after apply preparation",
+    );
+    assert(
+      client.requests.slice(before).every((request) =>
+        request.method === "GET"
+      ),
+    );
+  });
+});
 
 Deno.test("CLI persisted PR-mode plans still reject unmanaged target commits at recheck", async () => {
   const client = new ReconciliationClient({ "A.md": "A" });
