@@ -37,6 +37,13 @@ class FakeRuntime implements ApplyRuntime {
   readonly conflictOnApply = new Set<string>();
   /** Remaining recheck conflicts per repository before it rechecks cleanly. */
   readonly conflictsRemaining = new Map<string, number>();
+  /** Failures returned only when discovery targets the named repository. */
+  readonly targetDiscoveryFailures = new Map<
+    string,
+    RepositoryDiscoveryFailure[]
+  >();
+  /** Repositories that targeted discovery no longer selects. */
+  readonly hiddenOnTarget = new Set<string>();
 
   constructor(
     readonly repositories: readonly RepositoryMetadata[],
@@ -47,10 +54,20 @@ class FakeRuntime implements ApplyRuntime {
 
   discover(_loaded: LoadedConfiguration, repository?: string) {
     this.discoveredTargets.push(repository);
+    if (repository !== undefined) {
+      const failures = this.targetDiscoveryFailures.get(repository);
+      if (failures !== undefined) {
+        return Promise.resolve({ repositories: [], failures });
+      }
+      return Promise.resolve({
+        repositories: this.hiddenOnTarget.has(repository)
+          ? []
+          : this.repositories.filter((item) => item.name === repository),
+        failures: this.discoveryFailures,
+      });
+    }
     return Promise.resolve({
-      repositories: repository === undefined
-        ? this.repositories
-        : this.repositories.filter((item) => item.name === repository),
+      repositories: this.repositories,
       failures: this.discoveryFailures,
     });
   }
@@ -959,6 +976,75 @@ Deno.test("conflict retries stop when a retried repository fails during mutation
     ],
   );
   assertEquals(results[2].errorCode, "state_changed");
+});
+
+for (
+  const identifier of ["first", "example-org/first"]
+) {
+  Deno.test(
+    "conflict retries surface discovery failures and stop (" + identifier +
+      ")",
+    async () => {
+      const runtime = new FakeRuntime([
+        metadata("first"),
+        metadata("second"),
+        metadata("third"),
+      ]);
+      runtime.conflictsRemaining.set("first", 1);
+      runtime.conflictsRemaining.set("third", 1);
+      runtime.targetDiscoveryFailures.set("first", [{
+        repository: identifier,
+        error: new Error("permission denied"),
+      }]);
+      const { results, delays } = await retryResults(runtime, 3);
+
+      assertEquals(delays, [1500]);
+      assertEquals(runtime.discoveredTargets, [undefined, "first"]);
+      assertEquals(
+        results.map((item) => [
+          item.repository,
+          item.status,
+          item.error,
+          item.errorCode,
+          item.attempts,
+        ]),
+        [
+          ["second", "applied", undefined, undefined, undefined],
+          [identifier, "failed", "permission denied", undefined, 2],
+          [
+            "third",
+            "failed",
+            "Resource state changed after apply preparation",
+            "state_changed",
+            undefined,
+          ],
+        ],
+      );
+    },
+  );
+}
+
+Deno.test("conflict retries keep the conflict of a repository that left the target set", async () => {
+  const runtime = new FakeRuntime([metadata("first"), metadata("second")]);
+  runtime.conflictsRemaining.set("first", 1);
+  runtime.hiddenOnTarget.add("first");
+  const { results, delays } = await retryResults(runtime, 3);
+
+  assertEquals(delays, [1500]);
+  assertEquals(runtime.discoveredTargets, [undefined, "first"]);
+  assertEquals(
+    results.map((item) => [
+      item.repository,
+      item.status,
+      item.errorCode,
+      item.retryable,
+      item.attempts,
+    ]),
+    [
+      ["second", "applied", undefined, undefined, undefined],
+      ["first", "failed", "state_changed", true, 2],
+    ],
+  );
 });
 
 Deno.test("CLI retries conflicts, records attempts and exits 0 once they succeed", async () => {

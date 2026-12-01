@@ -505,13 +505,22 @@ async function applyWithConflictRetries(
         template,
         conflict.report.repository,
       );
-      const report = produced.find((item) =>
-        item.repository === conflict.report.repository
-      );
+      const repository = conflict.report.repository;
+      const report = produced.find((item) => item.repository === repository);
+      // Surface every other report the attempt produced, such as a discovery
+      // failure recorded under another identifier. Any such failure stops
+      // further retries and replaces the stale conflict.
+      const others = produced.filter((item) => item !== report);
+      for (const other of others) {
+        await settle(other, attempt);
+      }
 
       if (report === undefined) {
-        // The repository left the target set; keep its last outcome.
-        await settle(conflict.report, conflict.attempts);
+        if (others.length === 0) {
+          // Discovery succeeded but the repository is no longer in the target
+          // set; keep its last conflict, counting this replan as an attempt.
+          await settle(conflict.report, attempt);
+        }
       } else if (isRetryableConflict(report) && attempt <= retries) {
         held.push({ report, attempts: attempt });
       } else {
