@@ -6,6 +6,7 @@ import {
 } from "@std/assert";
 import { stringify } from "@std/yaml";
 import {
+  ApplyConflictError,
   applyPlan,
   BOOTSTRAP_FILE_CONTENT,
   BOOTSTRAP_FILE_PATH,
@@ -32,6 +33,7 @@ import { applyPersistedPlan } from "../packages/cli/persisted.ts";
 import { apply } from "../packages/cli/apply.ts";
 import { executeExecutableResources } from "../packages/cli/execution.ts";
 import { main } from "../packages/cli/mod.ts";
+import type { ApplyRuntime, RecheckOptions } from "../packages/cli/apply.ts";
 
 function resolveTestOwner(loaded: LoadedConfiguration) {
   return Promise.resolve({
@@ -2005,6 +2007,119 @@ Deno.test("strict ruleset preconditions ignore contents of rules being removed",
     projectOwnedCurrentState(right, desired, plan.operations),
   );
 });
+
+for (const continueOnConflict of [false, true]) {
+  Deno.test(
+    `CLI persisted apply ${
+      continueOnConflict ? "continues past" : "stops at"
+    } a recheck conflict and exits 1`,
+    async () => {
+      const root = await Deno.makeTempDir();
+      try {
+        await Deno.mkdir(root + "/templates");
+        await Deno.writeTextFile(
+          root + "/octosmith.yml",
+          stringify({
+            version: 1,
+            organization: "acme",
+            repositories: { scope: { include: "all" } },
+          }),
+        );
+        await Deno.writeTextFile(
+          root + "/templates/code.yml",
+          stringify({
+            version: 1,
+            kind: "repository",
+            match: { include: { names: ["first", "second"] } },
+            repository: { settings: { has_issues: false } },
+          }),
+        );
+        const repositories = ["first", "second"].map((name) => ({
+          name,
+          teams: [],
+          visibility: "private" as const,
+          properties: {},
+        }));
+        const applied: string[] = [];
+        const recheckSources: (string | undefined)[] = [];
+        const runtime: ApplyRuntime = {
+          resolveOwner: resolveTestOwner,
+          discover: (_loaded, target) =>
+            Promise.resolve({
+              repositories: target === undefined
+                ? repositories
+                : repositories.filter((item) => item.name === target),
+              failures: [],
+            }),
+          read: (desired) =>
+            Promise.resolve(currentState({ repository: desired.repository })),
+          prepare: () => {},
+          recheck: (resource, options?: RecheckOptions) => {
+            recheckSources.push(options?.planSource);
+            if (resource.desired.repository === "first") {
+              throw new ApplyConflictError("state_changed", {
+                retryable: options?.planSource === "fresh",
+              });
+            }
+          },
+          apply: (resource) => {
+            applied.push(resource.plan.repository);
+            return applyPlan({ apply: () => Promise.resolve() }, resource.plan);
+          },
+        };
+        const path = root + "/plan.json";
+        const run = async (args: string[]) => {
+          const output: string[] = [];
+          const errors: string[] = [];
+          const code = await main(
+            [...args, "--path", root, "--format", "json"],
+            {
+              runtime,
+              write: (value) => output.push(value),
+              writeError: (value) => errors.push(value),
+            },
+          );
+          return { code, output: output.join("\n"), errors: errors.join("\n") };
+        };
+
+        const planned = await run(["plan", "--out", path]);
+        assertEquals(planned.code, 0, planned.errors);
+        const result = await run([
+          "apply",
+          "--plan",
+          path,
+          ...(continueOnConflict ? ["--continue-on-conflict"] : []),
+        ]);
+
+        assertEquals(result.code, 1, result.errors);
+        assertEquals(applied, continueOnConflict ? ["second"] : []);
+        assertEquals(
+          recheckSources,
+          continueOnConflict ? [undefined, undefined] : [undefined],
+        );
+        const report = JSON.parse(result.output);
+        assertEquals(
+          report.repositories.map((
+            item: {
+              repository: string;
+              status: string;
+              errorCode?: string;
+              retryable?: boolean;
+            },
+          ) => [item.repository, item.status, item.errorCode, item.retryable]),
+          [
+            ["first", "failed", "state_changed", false],
+            ...(continueOnConflict
+              ? [["second", "applied", undefined, undefined]]
+              : []),
+          ],
+        );
+      } finally {
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  );
+}
 
 Deno.test("persisted apply rechecks state immediately before mutation", async () => {
   const desired: DesiredState = {
