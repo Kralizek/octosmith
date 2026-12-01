@@ -113,10 +113,8 @@ configuration requires any of them, `github-output` fails instead of emitting an
 ineffective line; use another supported token-creation method for that
 configuration.
 
-The identifiers `agent_secrets` and `agent_variables` in text and JSON output
-are provisional. GitHub documents the permissions by their display names, "Agent
-secrets" and "Agent variables", but has not yet listed API names for them, so
-check the GitHub App permission settings by display name.
+In GitHub App settings, `agent_secrets` and `agent_variables` appear as the
+"Agent secrets" and "Agent variables" repository permissions.
 
 Other commands that support `--format` only accept `text` or `json` and reject
 `github-output`.
