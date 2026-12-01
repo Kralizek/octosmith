@@ -22,6 +22,28 @@ interface RepositoryPropertiesResponse {
   }[];
 }
 
+/**
+ * A targeted repository exists but falls outside the configured repository
+ * scope. Unlike transport, authentication or permission errors, this is a
+ * definite selection result.
+ */
+export class RepositoryOutOfScopeError extends Error {
+  /** Create the error for a repository and its observed metadata. */
+  constructor(
+    repository: string,
+    name: string,
+    visibility: string | undefined,
+  ) {
+    super(
+      "Repository " + repository +
+        " is outside the configured scope (actual name: " +
+        JSON.stringify(name) + ", visibility: " + JSON.stringify(visibility) +
+        ")",
+    );
+    this.name = "RepositoryOutOfScopeError";
+  }
+}
+
 /** Describes repository discovery failure. */
 export interface RepositoryDiscoveryFailure {
   readonly repository: string;
@@ -187,11 +209,10 @@ async function discoverTargetRepository(
         repositories: [],
         failures: [{
           repository,
-          error: new Error(
-            "Repository " + repository +
-              " is outside the configured scope (actual name: " +
-              JSON.stringify(metadata.name) + ", visibility: " +
-              JSON.stringify(metadata.visibility) + ")",
+          error: new RepositoryOutOfScopeError(
+            repository,
+            metadata.name,
+            metadata.visibility,
           ),
         }],
       };

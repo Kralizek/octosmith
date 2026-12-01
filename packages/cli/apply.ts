@@ -42,9 +42,11 @@ import {
   GitHubRepositoryBootstrap,
   GitHubRepositoryMutationSink,
   GitHubRepositoryStateSource,
+  GitHubRequestError,
   type GitHubResponseTrace,
   readCurrentState,
   type RepositoryDiscoveryResult,
+  RepositoryOutOfScopeError,
   resolveGitHubOwnerContext,
 } from "@octosmith/octosmith";
 import { resolveTemplateIdentity } from "./template.ts";
@@ -268,6 +270,15 @@ export function createGitHubRuntime(
       if (
         discovery.failures.length > 0 || discovery.repositories.length !== 1
       ) {
+        // Only a definite selection result is a conflict. Authentication,
+        // permission, transport and ownership errors keep their own message
+        // and are never retryable conflicts.
+        const failure = discovery.failures.find((item) =>
+          !isSelectionChange(item.error)
+        );
+        if (failure !== undefined) {
+          throw failure.error;
+        }
         throw new ApplyConflictError("selection_changed", { retryable });
       }
       const metadata = discovery.repositories[0];
@@ -538,6 +549,12 @@ export async function apply(
     options.onPullRequest,
     { planSource: "fresh" },
   );
+}
+
+/** Whether a targeted discovery failure means the repository left the selection. */
+function isSelectionChange(error: unknown): boolean {
+  return error instanceof RepositoryOutOfScopeError ||
+    (error instanceof GitHubRequestError && error.status === 404);
 }
 
 function validateFileDeliveryPreconditions(

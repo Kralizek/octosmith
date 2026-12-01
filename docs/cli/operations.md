@@ -136,6 +136,10 @@ The CLI returns:
   same fresh `apply` is safe. Any other failure in the same run, and every
   conflict during `apply --plan`, exits `1` instead.
 
+Earlier releases exited `1` for these conflicts too. Callers that treat only
+exactly `1` as failure must also treat `3` (and any other non-zero code) as a
+failure; callers that check for any non-zero status are unaffected.
+
 For example, a wrapper can retry only benign races without parsing events:
 
 ```sh

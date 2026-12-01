@@ -8,6 +8,7 @@ import {
   discoverRepositories,
   type GitHubClient,
   type GitHubQueryValue,
+  RepositoryOutOfScopeError,
 } from "@octosmith/octosmith";
 
 interface Request {
@@ -250,6 +251,10 @@ Deno.test("targeted discovery reports repositories outside configured scope", as
       ? result.failures[0].error.message
       : String(result.failures[0].error),
     'Repository api is outside the configured scope (actual name: "api", visibility: "private")',
+  );
+  assertEquals(
+    result.failures[0].error instanceof RepositoryOutOfScopeError,
+    true,
   );
   assertEquals(client.requests.map((request) => request.path), [
     "/repos/acme/api",

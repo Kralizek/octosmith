@@ -1,4 +1,10 @@
-import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
 import { buildFileOperations } from "../../packages/octosmith/plan/build.ts";
 import {
   managedPullRequestBody,
@@ -207,6 +213,7 @@ class ReconciliationClient implements GitHubClient {
   failCleanup = false;
   defaultBranch = "main";
   repositoryVisible = true;
+  failRepositoryRead = false;
   atomicErrors?: readonly unknown[];
   atomicHttpError?: GitHubRequestError;
   cleanupErrors?: readonly unknown[];
@@ -348,6 +355,9 @@ class ReconciliationClient implements GitHubClient {
       }
       if (path === "/repos/acme/sample") {
         if (!this.repositoryVisible) return undefined;
+        if (this.failRepositoryRead) {
+          throw new Error("Simulated repository read failure");
+        }
         return {
           name: "sample",
           node_id: "repository-id",
@@ -2003,7 +2013,6 @@ Deno.test("CLI fresh apply fails without overwriting when a managed path changes
 });
 
 Deno.test("CLI fresh apply still treats a default-branch switch as a conflict", async () => {
-Deno.test("CLI fresh apply reports a retryable selection conflict with exit code 3", async () => {
   const client = new ReconciliationClient({ "A.md": "A" });
   await withCli(client, async ({ configure, onRecheck, run }) => {
     await configure([fileA]);
@@ -2012,6 +2021,28 @@ Deno.test("CLI fresh apply reports a retryable selection conflict with exit code
       client.defaultBranch = "develop";
     });
     const before = client.requests.length;
+    const applied = await run(["apply"]);
+    assertEquals(applied.code, 3);
+    const repository = onlyRepository(applied.report);
+    assertEquals(repository.status, "failed");
+    assertEquals(
+      repository.error,
+      "Resource state changed after apply preparation",
+    );
+    assertEquals(repository.errorCode, "state_changed");
+    assert(
+      client.requests.slice(before).every((request) =>
+        request.method === "GET"
+      ),
+    );
+  });
+});
+
+Deno.test("CLI fresh apply reports a retryable selection conflict with exit code 3", async () => {
+  const client = new ReconciliationClient({ "A.md": "A" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() => {
       client.repositoryVisible = false;
     });
     const applied = await run(["apply"]);
@@ -2025,6 +2056,28 @@ Deno.test("CLI fresh apply reports a retryable selection conflict with exit code
   });
 });
 
+Deno.test("CLI recheck reports discovery errors as non-retryable failures, not selection changes", async () => {
+  const client = new ReconciliationClient({ "A.md": "A" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() => {
+      client.failRepositoryRead = true;
+    });
+    const applied = await run(["apply"]);
+    assertEquals(applied.code, 1);
+    const repository = onlyRepository(applied.report);
+    assertEquals(repository.status, "failed");
+    assertEquals(repository.errorCode, undefined);
+    assertEquals(repository.retryable, undefined);
+    assert(
+      repository.error !== undefined &&
+        !repository.error.includes("after apply preparation"),
+      repository.error,
+    );
+    assertStringIncludes(repository.error ?? "", "500");
+  });
+});
+
 Deno.test("CLI exits 1, not 3, when a repository fails during mutation", async () => {
   const client = new ReconciliationClient();
   client.failCreate = true;
@@ -2034,15 +2087,6 @@ Deno.test("CLI exits 1, not 3, when a repository fails during mutation", async (
     assertEquals(applied.code, 1);
     const repository = onlyRepository(applied.report);
     assertEquals(repository.status, "failed");
-    assertEquals(
-      repository.error,
-      "Resource state changed after apply preparation",
-    );
-    assert(
-      client.requests.slice(before).every((request) =>
-        request.method === "GET"
-      ),
-    );
     assertEquals(repository.errorCode, undefined);
     assertEquals(repository.retryable, undefined);
   });

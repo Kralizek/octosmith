@@ -143,6 +143,11 @@ flag:
 }
 ```
 
+`selection_changed` is reported only when the repository is confirmed gone or
+outside the configured scope. Authentication, permission, rate-limit and
+transport errors while re-reading the repository fail it with their own message,
+without `errorCode` or `retryable`.
+
 `retryable` is `true` for fresh `apply`, which builds a new plan from live state
 when rerun. It is `false` for `apply --plan`: the saved plan no longer matches
 the changed state and must be recreated. Other failures carry neither field.
