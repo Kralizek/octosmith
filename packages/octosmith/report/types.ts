@@ -56,6 +56,11 @@ export interface RepositoryReport {
   readonly errorCode?: RepositoryErrorCode;
   /** `true` when the failure happened before mutation and apply may be retried. */
   readonly retryable?: boolean;
+  /**
+   * Owned-state paths that changed between preparation and the recheck, for
+   * `state_changed`. Paths name keys and collection members, never values.
+   */
+  readonly changed?: readonly string[];
   readonly diagnostics?: readonly RuntimeReferenceDiagnostic[];
   readonly pullRequests?: readonly PullRequestResult[];
 }

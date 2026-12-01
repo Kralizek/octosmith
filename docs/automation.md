@@ -128,10 +128,10 @@ The destination may be a regular file, FIFO, or another writable path.
 
 A failed `resource.applied` event carries the repository's `error` text in
 `data.error`. Pre-mutation apply conflicts also carry the additive
-`data.errorCode` (`selection_changed`, `template_changed` or `state_changed`)
-and `data.retryable`; see
-[apply conflicts](cli/plan-and-apply.md#apply-conflicts). Consumers should match
-on `errorCode` rather than on the message text:
+`data.errorCode` (`selection_changed`, `template_changed` or `state_changed`),
+`data.retryable` and, for `state_changed`, `data.changed` (owned-state paths,
+never values); see [apply conflicts](cli/plan-and-apply.md#apply-conflicts).
+Consumers should match on `errorCode` rather than on the message text:
 
 ```json
 {
@@ -146,7 +146,8 @@ on `errorCode` rather than on the message text:
     "items": [],
     "error": "Resource state changed after apply preparation",
     "errorCode": "state_changed",
-    "retryable": true
+    "retryable": true,
+    "changed": ["settings.hasIssues"]
   }
 }
 ```

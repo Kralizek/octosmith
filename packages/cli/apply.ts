@@ -4,6 +4,7 @@ import {
   buildPlan,
   classifyResource,
   type DesiredState,
+  diffOwnedCurrentState,
   type ExecutableResourcePlan,
   fileExecutionBranch,
   hashCanonical,
@@ -312,11 +313,16 @@ export function createGitHubRuntime(
           resource.skippedRuntimeReferences,
           { managedFileBase: rebase ? "paths" : "commit" },
         );
-      const before = await hashCanonical(project(resource.current));
-      const after = await hashCanonical(project(current));
+      const beforeState = project(resource.current);
+      const afterState = project(current);
+      const before = await hashCanonical(beforeState);
+      const after = await hashCanonical(afterState);
 
       if (before.hash !== after.hash) {
-        throw new ApplyConflictError("state_changed", { retryable });
+        throw new ApplyConflictError("state_changed", {
+          retryable,
+          changed: diffOwnedCurrentState(beforeState, afterState),
+        });
       }
 
       if (

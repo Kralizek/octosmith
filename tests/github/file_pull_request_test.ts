@@ -1816,6 +1816,10 @@ type RepositoryResult = {
   retryable?: boolean;
 };
 
+function changedPaths(report: Record<string, unknown>): string[] | undefined {
+  return (report.repositories as { changed?: string[] }[])[0].changed;
+}
+
 function onlyRepository(report: Record<string, unknown>): RepositoryResult {
   const repositories = report.repositories as RepositoryResult[];
   assertEquals(repositories.length, 1);
@@ -1937,6 +1941,19 @@ for (const scenario of managedPathChanges) {
         const applied = await run(["apply"]);
         assertEquals(applied.code, 3);
         assertEquals(onlyRepository(applied.report), freshStateConflict);
+        const changed = changedPaths(applied.report) ?? [];
+        assert(
+          changed.some((path) => path.startsWith("managedFileBlobs[")),
+          changed.join(", "),
+        );
+        assert(!changed.includes("filesBaseSha"), changed.join(", "));
+        if (scenario.name === "exact") {
+          assert(changed.includes("files[A.md].content"), changed.join(", "));
+        }
+        assertEquals(
+          (applied.events[0].data as Record<string, unknown>).changed,
+          changed,
+        );
         const { status: _status, ...eventError } = freshStateConflict;
         assertEquals(applied.events.map((event) => event.type), [
           "resource.applied",
@@ -2031,6 +2048,10 @@ Deno.test("CLI fresh apply still treats a default-branch switch as a conflict", 
     );
     assertEquals(repository.errorCode, "state_changed");
     assert(
+      (changedPaths(applied.report) ?? []).includes("filesBranch"),
+      String(changedPaths(applied.report)),
+    );
+    assert(
       client.requests.slice(before).every((request) =>
         request.method === "GET"
       ),
@@ -2053,6 +2074,7 @@ Deno.test("CLI fresh apply reports a retryable selection conflict with exit code
       errorCode: "selection_changed",
       retryable: true,
     });
+    assertEquals(changedPaths(applied.report), undefined);
   });
 });
 
@@ -2111,6 +2133,7 @@ Deno.test("CLI persisted PR-mode plans still reject unmanaged target commits at 
       ...freshStateConflict,
       retryable: false,
     });
+    assertEquals(changedPaths(applied.report), ["filesBaseSha"]);
     assert(
       client.requests.slice(before).every((request) =>
         request.method === "GET"

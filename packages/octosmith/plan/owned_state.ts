@@ -8,6 +8,7 @@ import type {
 } from "../mod.ts";
 import type { RuntimeReference } from "../configuration/runtime_references.ts";
 import { persistedOperationContract } from "./operation_contract.ts";
+import { canonicalize } from "./canonical.ts";
 
 /**
  * Semantic current state relevant to planning plus exact replay dependencies.
@@ -269,6 +270,121 @@ export function projectOwnedCurrentState(
   }
 
   return projected;
+}
+
+/**
+ * List the paths at which two owned-state projections differ.
+ *
+ * Paths name object keys and collection members only, never values, so they
+ * are safe to report even when the projection holds variable values or file
+ * contents. Collection members are identified by their `name`, `path`, `team`
+ * or `type` when that key is a string unique within each array (for example
+ * `rulesets[protect-default-branch].enforcement`); other arrays are reported
+ * as a whole. Added or removed members are reported at the member path, and an
+ * array whose members are equal but reordered is reported at the array path.
+ * Two projections that differ always produce at least one path.
+ */
+export function diffOwnedCurrentState(
+  before: OwnedCurrentState,
+  after: OwnedCurrentState,
+): readonly string[] {
+  const changed: string[] = [];
+  collectDifferences(before, after, "", changed);
+  return changed;
+}
+
+const memberIdentities = ["name", "path", "team", "type"] as const;
+
+function collectDifferences(
+  before: unknown,
+  after: unknown,
+  path: string,
+  changed: string[],
+): void {
+  if (
+    JSON.stringify(canonicalize(before)) === JSON.stringify(canonicalize(after))
+  ) {
+    return;
+  }
+
+  if (isRecord(before) && isRecord(after)) {
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const key of [...keys].sort()) {
+      collectDifferences(
+        before[key],
+        after[key],
+        path === "" ? key : path + "." + key,
+        changed,
+      );
+    }
+    return;
+  }
+
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const identity = memberIdentity(before, after);
+    if (identity !== undefined) {
+      const reported = changed.length;
+      const byIdentity = (items: readonly unknown[]) =>
+        new Map(
+          items.map((item) => [
+            String((item as Record<string, unknown>)[identity]),
+            item,
+          ]),
+        );
+      const beforeMembers = byIdentity(before);
+      const afterMembers = byIdentity(after);
+      const members = new Set([
+        ...beforeMembers.keys(),
+        ...afterMembers.keys(),
+      ]);
+      for (const member of [...members].sort()) {
+        collectDifferences(
+          beforeMembers.get(member),
+          afterMembers.get(member),
+          path + "[" + member + "]",
+          changed,
+        );
+      }
+      if (changed.length === reported) {
+        // Same members in a different order: order is part of the state.
+        changed.push(path === "" ? "(state)" : path);
+      }
+      return;
+    }
+  }
+
+  changed.push(path === "" ? "(state)" : path);
+}
+
+function memberIdentity(
+  before: readonly unknown[],
+  after: readonly unknown[],
+): (typeof memberIdentities)[number] | undefined {
+  if (
+    before.length + after.length === 0 || !before.every(isRecord) ||
+    !after.every(isRecord)
+  ) {
+    return undefined;
+  }
+
+  // An identity must be a unique string within each array, otherwise keying by
+  // it would collapse distinct members and hide their differences.
+  const uniqueStrings = (
+    items: readonly Record<string, unknown>[],
+    identity: string,
+  ) => {
+    const values = items.map((item) => item[identity]);
+    return values.every((value) => typeof value === "string") &&
+      new Set(values).size === values.length;
+  };
+
+  return memberIdentities.find((identity) =>
+    uniqueStrings(before, identity) && uniqueStrings(after, identity)
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function projectShape(current: unknown, desired: unknown): unknown {
