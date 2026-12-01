@@ -1469,6 +1469,18 @@ Deno.test("Agents variables are created, updated and removed through the Agents 
   ]);
 });
 
+Deno.test("the raw-endpoint variable writer is not reachable at runtime", () => {
+  const sink = new GitHubRepositoryMutationSink({
+    client: new MappingClient(),
+    owner: "alice",
+    ownerType: "User",
+    secretValue: () => "unused",
+  });
+
+  assertEquals("setVariable" in sink, false);
+  assertEquals(Reflect.get(sink, "setVariable"), undefined);
+});
+
 Deno.test("personal owners may write Agents secrets on their own repositories", async () => {
   const calls: string[] = [];
   const client = new FetchGitHubClient({

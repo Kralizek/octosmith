@@ -462,6 +462,37 @@ Deno.test("a listing that keeps changing fails after bounded restarts", async ()
   assertEquals(requests, ["0:1", "0:2", "0:1", "0:2", "0:1", "0:2"]);
 });
 
+Deno.test("a count that disappears mid-read counts as a change", async () => {
+  const restarted: string[] = [];
+  const recovering = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([
+      [{ total: 31, names: firstThirty }, { names: [] }],
+      [{ total: 31, names: firstThirty }, { total: 31, names: ["VAR_30"] }],
+    ], restarted),
+    "acme",
+  );
+
+  assertEquals(
+    (await recovering.getActionsVariables("sample")).map(({ name }) => name),
+    variableNames(0, 31),
+  );
+  assertEquals(restarted, ["0:1", "0:2", "1:1", "1:2"]);
+
+  const persistent: string[] = [];
+  const failing = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([
+      [{ total: 31, names: firstThirty }, { names: [] }],
+    ], persistent),
+    "acme",
+  );
+  await assertRejects(
+    () => failing.getActionsVariables("sample"),
+    Error,
+    "changed while it was read in each of 3 attempts",
+  );
+  assertEquals(persistent, ["0:1", "0:2", "0:1", "0:2", "0:1", "0:2"]);
+});
+
 Deno.test("wrapped listings without total_count keep the page-size rule", async () => {
   const source = new GitHubRepositoryStateSource(
     scriptedVariablesClient([[{ names: firstThirty }]]),

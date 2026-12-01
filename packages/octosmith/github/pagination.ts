@@ -26,31 +26,34 @@ export async function getAllWrappedPages<T extends { readonly name: string }>(
   for (let attempt = 1;; attempt++) {
     const listing = await readWrappedListing<T>(client, path, field);
 
+    // A changed listing never returns, even when the count disappeared on a
+    // later page, so only an unchanged pass may use the page-size fallback.
+    if (listing.changed) {
+      if (attempt >= MAX_LISTING_ATTEMPTS) {
+        throw new Error(
+          "Incomplete listing of " + path + ": the collection changed while " +
+            "it was read in each of " + MAX_LISTING_ATTEMPTS + " attempts. " +
+            "Run again once it is stable.",
+        );
+      }
+      continue;
+    }
+
     if (listing.total === undefined) {
       return listing.items;
     }
 
-    if (!listing.changed) {
-      const distinct = [
-        ...new Map(listing.items.map((item) => [item.name, item])).values(),
-      ];
-      if (distinct.length !== listing.total) {
-        throw new Error(
-          "Incomplete listing of " + path + ": GitHub reported " +
-            listing.total + " items but returned " + distinct.length +
-            " distinct items. Run again to plan against a consistent snapshot.",
-        );
-      }
-      return distinct;
-    }
-
-    if (attempt >= MAX_LISTING_ATTEMPTS) {
+    const distinct = [
+      ...new Map(listing.items.map((item) => [item.name, item])).values(),
+    ];
+    if (distinct.length !== listing.total) {
       throw new Error(
-        "Incomplete listing of " + path + ": the collection changed while it " +
-          "was read in each of " + MAX_LISTING_ATTEMPTS + " attempts. Run " +
-          "again once it is stable.",
+        "Incomplete listing of " + path + ": GitHub reported " +
+          listing.total + " items but returned " + distinct.length +
+          " distinct items. Run again to plan against a consistent snapshot.",
       );
     }
+    return distinct;
   }
 }
 
