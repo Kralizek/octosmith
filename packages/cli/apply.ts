@@ -42,11 +42,9 @@ import {
   GitHubRepositoryBootstrap,
   GitHubRepositoryMutationSink,
   GitHubRepositoryStateSource,
-  GitHubRequestError,
   type GitHubResponseTrace,
   readCurrentState,
   type RepositoryDiscoveryResult,
-  RepositoryOutOfScopeError,
   resolveGitHubOwnerContext,
 } from "@octosmith/octosmith";
 import { resolveTemplateIdentity } from "./template.ts";
@@ -274,7 +272,7 @@ export function createGitHubRuntime(
         // permission, transport and ownership errors keep their own message
         // and are never retryable conflicts.
         const failure = discovery.failures.find((item) =>
-          !isSelectionChange(item.error)
+          item.reason === undefined
         );
         if (failure !== undefined) {
           throw failure.error;
@@ -549,12 +547,6 @@ export async function apply(
     options.onPullRequest,
     { planSource: "fresh" },
   );
-}
-
-/** Whether a targeted discovery failure means the repository left the selection. */
-function isSelectionChange(error: unknown): boolean {
-  return error instanceof RepositoryOutOfScopeError ||
-    (error instanceof GitHubRequestError && error.status === 404);
 }
 
 function validateFileDeliveryPreconditions(
