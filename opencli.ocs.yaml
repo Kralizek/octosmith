@@ -14,6 +14,9 @@ global:
     - code: 1
       status: INTERNAL_CLI_ERROR
       summary: Validation, usage, command, or apply execution failed.
+    - code: 3
+      status: CANCELED_ERROR
+      summary: Every failed repository hit a retryable pre-mutation apply conflict; nothing was written to those repositories.
   flags:
     - name: help
       aliases: [h]

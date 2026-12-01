@@ -1,4 +1,10 @@
-import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
 import { buildFileOperations } from "../../packages/octosmith/plan/build.ts";
 import {
   managedPullRequestBody,
@@ -206,6 +212,8 @@ class ReconciliationClient implements GitHubClient {
   failUpdate = false;
   failCleanup = false;
   defaultBranch = "main";
+  repositoryVisible = true;
+  failRepositoryRead = false;
   atomicErrors?: readonly unknown[];
   atomicHttpError?: GitHubRequestError;
   cleanupErrors?: readonly unknown[];
@@ -341,9 +349,15 @@ class ReconciliationClient implements GitHubClient {
     const body = options.body as Record<string, unknown>;
     if (method === "GET") {
       if (path === "/orgs/acme/repos") {
-        return [{ name: "sample", visibility: "private" }];
+        return this.repositoryVisible
+          ? [{ name: "sample", visibility: "private" }]
+          : [];
       }
       if (path === "/repos/acme/sample") {
+        if (!this.repositoryVisible) return undefined;
+        if (this.failRepositoryRead) {
+          throw new Error("Simulated repository read failure");
+        }
         return {
           name: "sample",
           node_id: "repository-id",
@@ -1795,14 +1809,31 @@ Deno.test("CLI persisted plans reject moved targets, incomplete snapshots and ch
   });
 });
 
-type RepositoryResult = { status: string; error?: string };
+type RepositoryResult = {
+  status: string;
+  error?: string;
+  errorCode?: string;
+  retryable?: boolean;
+};
 
 function onlyRepository(report: Record<string, unknown>): RepositoryResult {
   const repositories = report.repositories as RepositoryResult[];
   assertEquals(repositories.length, 1);
-  const { status, error } = repositories[0];
-  return { status, ...(error !== undefined && { error }) };
+  const { status, error, errorCode, retryable } = repositories[0];
+  return {
+    status,
+    ...(error !== undefined && { error }),
+    ...(errorCode !== undefined && { errorCode }),
+    ...(retryable !== undefined && { retryable }),
+  };
 }
+
+const freshStateConflict = {
+  status: "failed",
+  error: "Resource state changed after apply preparation",
+  errorCode: "state_changed",
+  retryable: true,
+};
 
 Deno.test("CLI fresh apply ignores unmanaged target commits before an unchanged recheck", async () => {
   const client = new ReconciliationClient({ "A.md": "A" });
@@ -1904,11 +1935,24 @@ for (const scenario of managedPathChanges) {
         );
         const before = client.requests.length;
         const applied = await run(["apply"]);
-        assertEquals(applied.code, 1);
-        assertEquals(onlyRepository(applied.report), {
-          status: "failed",
-          error: "Resource state changed after apply preparation",
-        });
+        assertEquals(applied.code, 3);
+        assertEquals(onlyRepository(applied.report), freshStateConflict);
+        const { status: _status, ...eventError } = freshStateConflict;
+        assertEquals(applied.events.map((event) => event.type), [
+          "resource.applied",
+        ]);
+        assertEquals(
+          (applied.events[0].data as Record<string, unknown>).error,
+          eventError.error,
+        );
+        assertEquals(
+          (applied.events[0].data as Record<string, unknown>).errorCode,
+          eventError.errorCode,
+        );
+        assertEquals(
+          (applied.events[0].data as Record<string, unknown>).retryable,
+          eventError.retryable,
+        );
         assertEquals(client.pulls, []);
         assertEquals(client.refs.get("octosmith/reconcile"), undefined);
         assert(
@@ -1978,18 +2022,73 @@ Deno.test("CLI fresh apply still treats a default-branch switch as a conflict", 
     });
     const before = client.requests.length;
     const applied = await run(["apply"]);
-    assertEquals(applied.code, 1);
+    assertEquals(applied.code, 3);
     const repository = onlyRepository(applied.report);
     assertEquals(repository.status, "failed");
     assertEquals(
       repository.error,
       "Resource state changed after apply preparation",
     );
+    assertEquals(repository.errorCode, "state_changed");
     assert(
       client.requests.slice(before).every((request) =>
         request.method === "GET"
       ),
     );
+  });
+});
+
+Deno.test("CLI fresh apply reports a retryable selection conflict with exit code 3", async () => {
+  const client = new ReconciliationClient({ "A.md": "A" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() => {
+      client.repositoryVisible = false;
+    });
+    const applied = await run(["apply"]);
+    assertEquals(applied.code, 3);
+    assertEquals(onlyRepository(applied.report), {
+      status: "failed",
+      error: "Resource selection changed after apply preparation",
+      errorCode: "selection_changed",
+      retryable: true,
+    });
+  });
+});
+
+Deno.test("CLI recheck reports discovery errors as non-retryable failures, not selection changes", async () => {
+  const client = new ReconciliationClient({ "A.md": "A" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() => {
+      client.failRepositoryRead = true;
+    });
+    const applied = await run(["apply"]);
+    assertEquals(applied.code, 1);
+    const repository = onlyRepository(applied.report);
+    assertEquals(repository.status, "failed");
+    assertEquals(repository.errorCode, undefined);
+    assertEquals(repository.retryable, undefined);
+    assert(
+      repository.error !== undefined &&
+        !repository.error.includes("after apply preparation"),
+      repository.error,
+    );
+    assertStringIncludes(repository.error ?? "", "500");
+  });
+});
+
+Deno.test("CLI exits 1, not 3, when a repository fails during mutation", async () => {
+  const client = new ReconciliationClient();
+  client.failCreate = true;
+  await withCli(client, async ({ configure, run }) => {
+    await configure([fileA]);
+    const applied = await run(["apply"]);
+    assertEquals(applied.code, 1);
+    const repository = onlyRepository(applied.report);
+    assertEquals(repository.status, "failed");
+    assertEquals(repository.errorCode, undefined);
+    assertEquals(repository.retryable, undefined);
   });
 });
 
@@ -2009,8 +2108,8 @@ Deno.test("CLI persisted PR-mode plans still reject unmanaged target commits at 
     const applied = await run(["apply", "--plan", plan]);
     assertEquals(applied.code, 1);
     assertEquals(onlyRepository(applied.report), {
-      status: "failed",
-      error: "Resource state changed after apply preparation",
+      ...freshStateConflict,
+      retryable: false,
     });
     assert(
       client.requests.slice(before).every((request) =>

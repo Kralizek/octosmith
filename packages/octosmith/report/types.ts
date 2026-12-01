@@ -1,6 +1,7 @@
 import type { RuntimeReferenceDiagnostic } from "../configuration/runtime_references.ts";
 import type { ApplyItemType, Operation } from "../plan/types.ts";
 import type { ResourceInspectionResult } from "../inspection.ts";
+import type { RepositoryErrorCode } from "./errors.ts";
 
 /** Describes repository report status. */
 export type RepositoryReportStatus =
@@ -51,6 +52,10 @@ export interface RepositoryReport {
   readonly status: RepositoryReportStatus;
   readonly items: readonly ApplyItemReport[];
   readonly error?: string;
+  /** Stable machine-readable code for `error`, when one is defined. */
+  readonly errorCode?: RepositoryErrorCode;
+  /** `true` when the failure happened before mutation and apply may be retried. */
+  readonly retryable?: boolean;
   readonly diagnostics?: readonly RuntimeReferenceDiagnostic[];
   readonly pullRequests?: readonly PullRequestResult[];
 }

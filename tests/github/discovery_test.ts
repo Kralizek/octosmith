@@ -8,6 +8,8 @@ import {
   discoverRepositories,
   type GitHubClient,
   type GitHubQueryValue,
+  GitHubRequestError,
+  RepositoryOutOfScopeError,
 } from "@octosmith/octosmith";
 
 interface Request {
@@ -47,7 +49,10 @@ class FakeGitHubClient implements GitHubClient {
       throw new Error("Unexpected request: " + key);
     }
 
-    return Promise.resolve(responses.shift() as T);
+    const response = responses.shift();
+    return response instanceof Error
+      ? Promise.reject(response)
+      : Promise.resolve(response as T);
   }
 }
 
@@ -231,6 +236,45 @@ Deno.test("targeted discovery isolates selector metadata failures", async () => 
   );
 });
 
+Deno.test("targeted discovery marks only a repository lookup 404 as not found", async () => {
+  const missing = new GitHubRequestError(404, "Not Found", "{}");
+  const lookup = await discoverRepositories(
+    new FakeGitHubClient({ "/repos/acme/api": [missing] }),
+    configuration({ scope: { names: ["api"] } }),
+    "api",
+  );
+  assertEquals(lookup.repositories, []);
+  assertEquals(lookup.failures, [{
+    repository: "api",
+    error: missing,
+    reason: "not_found",
+  }]);
+
+  const metadata = await discoverRepositories(
+    new FakeGitHubClient({
+      "/repos/acme/api": [{ name: "api", visibility: "private" }],
+      "/repos/acme/api/teams?page=1&per_page=100": [
+        new GitHubRequestError(404, "Not Found", "{}"),
+      ],
+    }),
+    configuration({ scope: { teams: ["platform"] } }),
+    "api",
+  );
+  assertEquals(metadata.repositories, []);
+  assertEquals(metadata.failures.length, 1);
+  assertEquals(metadata.failures[0].reason, undefined);
+
+  const forbidden = await discoverRepositories(
+    new FakeGitHubClient({
+      "/repos/acme/api": [new GitHubRequestError(403, "Forbidden", "{}")],
+    }),
+    configuration({ scope: { names: ["api"] } }),
+    "api",
+  );
+  assertEquals(forbidden.failures.length, 1);
+  assertEquals(forbidden.failures[0].reason, undefined);
+});
+
 Deno.test("targeted discovery reports repositories outside configured scope", async () => {
   const client = new FakeGitHubClient({
     "/repos/acme/api": [{ name: "api", visibility: "private" }],
@@ -251,6 +295,11 @@ Deno.test("targeted discovery reports repositories outside configured scope", as
       : String(result.failures[0].error),
     'Repository api is outside the configured scope (actual name: "api", visibility: "private")',
   );
+  assertEquals(
+    result.failures[0].error instanceof RepositoryOutOfScopeError,
+    true,
+  );
+  assertEquals(result.failures[0].reason, "out_of_scope");
   assertEquals(client.requests.map((request) => request.path), [
     "/repos/acme/api",
   ]);

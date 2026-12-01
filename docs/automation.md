@@ -126,6 +126,31 @@ The destination may be a regular file, FIFO, or another writable path.
 - successful managed PR operations emit `pull_request.opened`,
   `pull_request.updated`, or `pull_request.closed` during apply
 
+A failed `resource.applied` event carries the repository's `error` text in
+`data.error`. Pre-mutation apply conflicts also carry the additive
+`data.errorCode` (`selection_changed`, `template_changed` or `state_changed`)
+and `data.retryable`; see
+[apply conflicts](cli/plan-and-apply.md#apply-conflicts). Consumers should match
+on `errorCode` rather than on the message text:
+
+```json
+{
+  "type": "resource.applied",
+  "subject": { "kind": "github.repository", "id": "repo-a" },
+  "metadata": {
+    "producer": "octosmith",
+    "status": "failed",
+    "template": "repository:example"
+  },
+  "data": {
+    "items": [],
+    "error": "Resource state changed after apply preparation",
+    "errorCode": "state_changed",
+    "retryable": true
+  }
+}
+```
+
 PR events precede repository completion and use the same canonical lifecycle
 result as apply JSON. An untouched PR emits no lifecycle event. Successful
 outcomes remain in the final report even if a later step or repository fails.

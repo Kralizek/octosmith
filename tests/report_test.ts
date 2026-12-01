@@ -1,5 +1,6 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  ApplyConflictError,
   type ApplyEvaluation,
   type Operation,
   type PullRequestResult,
@@ -172,6 +173,33 @@ Deno.test("failed reports can represent errors before template resolution", () =
       error: "no template",
     },
   );
+});
+
+Deno.test("failed reports carry stable codes for apply conflicts without changing messages", () => {
+  for (
+    const [code, message] of [
+      ["state_changed", "Resource state changed after apply preparation"],
+      [
+        "selection_changed",
+        "Resource selection changed after apply preparation",
+      ],
+      ["template_changed", "Resource template changed after apply preparation"],
+    ] as const
+  ) {
+    for (const retryable of [true, false]) {
+      const error = new ApplyConflictError(code, { retryable });
+      assertEquals(error.message, message);
+      assertEquals(reportFailedRepository("api", error, "code"), {
+        repository: "api",
+        template: "code",
+        status: "failed",
+        items: [],
+        error: message,
+        errorCode: code,
+        retryable,
+      });
+    }
+  }
 });
 
 Deno.test("text renderer uses concise status icons and hides unchanged items", () => {

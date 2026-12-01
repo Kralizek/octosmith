@@ -118,6 +118,43 @@ recheck, and the managed-file pull request is built on the commit the recheck
 verified. Any change to a managed path, including `exists` and `absent` paths,
 still fails the repository before it is mutated.
 
+### Apply conflicts
+
+A repository that changes between preparation and its own mutations fails before
+anything is written to it. Its JSON report entry and `resource.applied` event
+keep the existing `error` text and add a stable `errorCode` and a `retryable`
+flag:
+
+| `errorCode`         | `error`                                              |
+| ------------------- | ---------------------------------------------------- |
+| `selection_changed` | `Resource selection changed after apply preparation` |
+| `template_changed`  | `Resource template changed after apply preparation`  |
+| `state_changed`     | `Resource state changed after apply preparation`     |
+
+```json
+{
+  "repository": "repo-a",
+  "template": "repository:example",
+  "status": "failed",
+  "items": [],
+  "error": "Resource state changed after apply preparation",
+  "errorCode": "state_changed",
+  "retryable": true
+}
+```
+
+`selection_changed` is reported only when the repository is confirmed gone or
+outside the configured scope. Authentication, permission, rate-limit and
+transport errors while re-reading the repository fail it with their own message,
+without `errorCode` or `retryable`.
+
+`retryable` is `true` for fresh `apply`, which builds a new plan from live state
+when rerun. It is `false` for `apply --plan`: the saved plan no longer matches
+the changed state and must be recreated. Other failures carry neither field.
+Match on `errorCode` rather than the message text. When every failed repository
+is retryable, `apply` exits with code `3`
+([exit codes](operations.md#exit-codes)).
+
 Use `--quiet` to suppress the normal report. Errors remain on stderr and the
 exit code is unchanged.
 

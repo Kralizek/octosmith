@@ -6,7 +6,11 @@ import type {
   RepositoryVisibility,
 } from "../mod.ts";
 import { matchesScope, validateOwnerCapabilities } from "../mod.ts";
-import type { GitHubClient, GitHubQueryValue } from "./client.ts";
+import {
+  type GitHubClient,
+  type GitHubQueryValue,
+  GitHubRequestError,
+} from "./client.ts";
 
 interface RepositoryResponse {
   readonly name: string;
@@ -22,10 +26,39 @@ interface RepositoryPropertiesResponse {
   }[];
 }
 
+/**
+ * A targeted repository exists but falls outside the configured repository
+ * scope. Unlike transport, authentication or permission errors, this is a
+ * definite selection result.
+ */
+export class RepositoryOutOfScopeError extends Error {
+  /** Create the error for a repository and its observed metadata. */
+  constructor(
+    repository: string,
+    name: string,
+    visibility: string | undefined,
+  ) {
+    super(
+      "Repository " + repository +
+        " is outside the configured scope (actual name: " +
+        JSON.stringify(name) + ", visibility: " + JSON.stringify(visibility) +
+        ")",
+    );
+    this.name = "RepositoryOutOfScopeError";
+  }
+}
+
 /** Describes repository discovery failure. */
 export interface RepositoryDiscoveryFailure {
   readonly repository: string;
   readonly error: unknown;
+  /**
+   * Set only when the failure is a definite selection result for a targeted
+   * repository: `not_found` when the repository lookup itself returned 404,
+   * `out_of_scope` when it exists outside the configured scope. Absent for
+   * transport, authentication, permission and selector-metadata errors.
+   */
+  readonly reason?: "not_found" | "out_of_scope";
 }
 
 /** Describes repository discovery result. */
@@ -145,7 +178,20 @@ async function discoverTargetRepository(
     encodeURIComponent(repository);
 
   try {
-    const response = await client.get<RepositoryResponse>(path);
+    let response: RepositoryResponse;
+    try {
+      response = await client.get<RepositoryResponse>(path);
+    } catch (error) {
+      // Only a 404 from the repository lookup itself means it is gone; 404s
+      // from later selector-metadata reads fall through as plain failures.
+      if (error instanceof GitHubRequestError && error.status === 404) {
+        return {
+          repositories: [],
+          failures: [{ repository, error, reason: "not_found" }],
+        };
+      }
+      throw error;
+    }
     if (
       personalOwner &&
       response.owner?.login?.toLowerCase() !== organization.toLowerCase()
@@ -187,12 +233,12 @@ async function discoverTargetRepository(
         repositories: [],
         failures: [{
           repository,
-          error: new Error(
-            "Repository " + repository +
-              " is outside the configured scope (actual name: " +
-              JSON.stringify(metadata.name) + ", visibility: " +
-              JSON.stringify(metadata.visibility) + ")",
+          error: new RepositoryOutOfScopeError(
+            repository,
+            metadata.name,
+            metadata.visibility,
           ),
+          reason: "out_of_scope",
         }],
       };
     }

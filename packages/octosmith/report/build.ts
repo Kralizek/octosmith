@@ -4,6 +4,7 @@ import {
   RuntimeReferenceProviderError,
 } from "../configuration/runtime_references.ts";
 import type { ApplyEvaluation, Plan } from "../plan/types.ts";
+import { ApplyConflictError } from "./errors.ts";
 import type {
   AppliedOperationLike,
   ApplyItemReport,
@@ -154,6 +155,10 @@ export function reportFailedRepository(
       details: evaluation.details,
     })),
     error: error instanceof Error ? error.message : String(error),
+    ...(error instanceof ApplyConflictError && {
+      errorCode: error.code,
+      retryable: error.retryable,
+    }),
     ...(allDiagnostics.length > 0 && { diagnostics: allDiagnostics }),
   };
 }
