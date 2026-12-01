@@ -504,6 +504,7 @@ async function applyWithConflictRetries(
         },
         template,
         conflict.report.repository,
+        { omitSelectionFailures: true },
       );
       const repository = conflict.report.repository;
       const report = produced.find((item) => item.repository === repository);
@@ -540,6 +541,15 @@ async function applyPass(
   options: ApplyOptions,
   template: string | undefined,
   target: string | undefined,
+  pass: {
+    /**
+     * Drop discovery failures that are definite selection results (the target
+     * is gone or out of scope), as if it had not been selected. Retry passes
+     * use this so such a repository keeps its last conflict; other discovery
+     * failures are always reported.
+     */
+    readonly omitSelectionFailures?: boolean;
+  } = {},
 ): Promise<void> {
   const discovery = await runtime.discover(loaded, target);
   const repositories = template === undefined
@@ -560,6 +570,9 @@ async function applyPass(
   const prepared: ExecutableResourcePlan[] = [];
 
   for (const failure of discovery.failures) {
+    if (pass.omitSelectionFailures && failure.reason !== undefined) {
+      continue;
+    }
     failures.push(
       reportFailedRepository(failure.repository, failure.error),
     );

@@ -120,6 +120,7 @@ commands:
         summary: Continue with later repositories when one fails its pre-mutation recheck; mutation failures still stop the run.
       - name: retry-conflicts
         type: integer
+        default: 0
         summary: Re-plan and retry only repositories that fail with a retryable conflict, up to this many times (0-10). Implies continue-on-conflict; not with --plan.
       - name: retry-delay
         type: string

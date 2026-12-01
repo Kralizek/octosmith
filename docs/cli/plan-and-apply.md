@@ -256,11 +256,13 @@ Other repositories are not read again. The first pass implies
   repository); held conflicts are then reported as they are.
 - Retries apply to fresh `apply` only: `--retry-conflicts` cannot be combined
   with `--plan`, because a saved plan cannot be re-planned.
-- Every report a retry produces is kept. A discovery or other failure during a
-  retry is reported (with `attempts`) and stops further retries.
-- A repository that discovery still finds but that no longer belongs to the
-  target set (for example under `--template`) keeps its last conflict; its
-  `attempts` counts that replan too. A rerun would simply skip it.
+- Every report a retry produces is kept. Any other failure during a retry, such
+  as a permission, rate-limit or transport error while re-reading the
+  repository, is reported (with `attempts`) and stops further retries.
+- A repository that has left the target set by the time it is retried (deleted,
+  moved outside the configured scope, or classified under another `--template`)
+  keeps its last conflict; its `attempts` counts that replan too. A rerun would
+  simply skip it.
 
 ## Secret opt-in
 

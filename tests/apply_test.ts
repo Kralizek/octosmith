@@ -1024,6 +1024,45 @@ for (
   );
 }
 
+for (const reason of ["not_found", "out_of_scope"] as const) {
+  Deno.test(
+    "conflict retries keep the conflict when retry discovery reports " +
+      reason,
+    async () => {
+      const runtime = new FakeRuntime([
+        metadata("first"),
+        metadata("second"),
+        metadata("third"),
+      ]);
+      runtime.conflictsRemaining.set("first", 1);
+      runtime.conflictsRemaining.set("third", 1);
+      runtime.targetDiscoveryFailures.set("first", [{
+        repository: "first",
+        error: new Error("selection result"),
+        reason,
+      }]);
+      const { results, delays } = await retryResults(runtime, 3);
+
+      assertEquals(delays, [1500]);
+      assertEquals(runtime.discoveredTargets, [undefined, "first", "third"]);
+      assertEquals(
+        results.map((item) => [
+          item.repository,
+          item.status,
+          item.errorCode,
+          item.retryable,
+          item.attempts,
+        ]),
+        [
+          ["second", "applied", undefined, undefined, undefined],
+          ["first", "failed", "state_changed", true, 2],
+          ["third", "applied", undefined, undefined, 2],
+        ],
+      );
+    },
+  );
+}
+
 Deno.test("conflict retries keep the conflict of a repository that left the target set", async () => {
   const runtime = new FakeRuntime([metadata("first"), metadata("second")]);
   runtime.conflictsRemaining.set("first", 1);

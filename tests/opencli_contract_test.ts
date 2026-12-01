@@ -16,7 +16,7 @@ interface OpenCliCommand {
     readonly summary: string;
   }[];
   readonly flags?: readonly (OpenCliFlag & {
-    readonly default?: string;
+    readonly default?: string | number;
     readonly choices?: readonly { readonly value: string }[];
   })[];
   readonly examples?: readonly {
@@ -128,6 +128,13 @@ Deno.test("OpenCLI contract exposes continue-on-conflict only for apply", async 
 
 Deno.test("OpenCLI contract exposes conflict retries only for apply", async () => {
   const document = await loadContract();
+  const retryFlags = document.commands["octosmith apply"].flags?.filter((
+    item,
+  ) => item.name.startsWith("retry-"));
+  assertEquals(
+    retryFlags?.map((item) => [item.name, item.default]),
+    [["retry-conflicts", 0], ["retry-delay", "30s"]],
+  );
   for (const flag of ["retry-conflicts", "retry-delay"]) {
     assertEquals(
       document.commands["octosmith apply"].flags?.some((item) =>
