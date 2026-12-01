@@ -355,13 +355,20 @@ Deno.test("Actions and environment variables are read past GitHub's 30-item page
   );
 });
 
-/** A client serving one wrapped variables listing from scripted pages. */
+type ScriptedPage = {
+  readonly total?: number;
+  readonly names: readonly string[];
+};
+
+/**
+ * A client serving a wrapped variables listing. Each request for page 1 starts
+ * the next scripted attempt; the last attempt repeats.
+ */
 function scriptedVariablesClient(
-  pages: readonly {
-    readonly total?: number;
-    readonly names: readonly string[];
-  }[],
+  attempts: readonly (readonly ScriptedPage[])[],
+  requests: string[] = [],
 ): GitHubClient {
+  let attempt = -1;
   return {
     request<T>(method: string, path: string): Promise<T> {
       throw new Error("Unexpected request: " + method + " " + path);
@@ -370,7 +377,12 @@ function scriptedVariablesClient(
       _path: string,
       query: Readonly<Record<string, GitHubQueryValue>> = {},
     ): Promise<T> {
-      const page = pages[Number(query.page) - 1] ?? { names: [] };
+      const pageNumber = Number(query.page);
+      if (pageNumber === 1) {
+        attempt = Math.min(attempt + 1, attempts.length - 1);
+      }
+      requests.push(attempt + ":" + pageNumber);
+      const page = attempts[attempt][pageNumber - 1] ?? { names: [] };
       return Promise.resolve({
         ...(page.total !== undefined && { total_count: page.total }),
         variables: page.names.map((name) => ({ name, value: "v" })),
@@ -379,9 +391,11 @@ function scriptedVariablesClient(
   };
 }
 
-const firstThirty = Array.from({ length: 30 }, (_, index) => "VAR_" + index);
+const variableNames = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, index) => "VAR_" + (from + index));
+const firstThirty = variableNames(0, 30);
 
-Deno.test("incomplete wrapped listings fail instead of returning partial state", async () => {
+Deno.test("inconsistent wrapped listings under a stable count fail at once", async () => {
   const cases = {
     "an empty page before total_count is reached": [
       { total: 40, names: firstThirty },
@@ -391,14 +405,11 @@ Deno.test("incomplete wrapped listings fail instead of returning partial state",
       { total: 60, names: firstThirty },
       { total: 60, names: firstThirty },
     ],
-    "growth while the listing is read": [
-      { total: 31, names: firstThirty },
-      { total: 32, names: ["VAR_29", "VAR_30"] },
-    ],
   };
   for (const [scenario, pages] of Object.entries(cases)) {
+    const requests: string[] = [];
     const source = new GitHubRepositoryStateSource(
-      scriptedVariablesClient(pages),
+      scriptedVariablesClient([pages], requests),
       "acme",
     );
     await assertRejects(
@@ -407,29 +418,53 @@ Deno.test("incomplete wrapped listings fail instead of returning partial state",
       "Incomplete listing of /repos/acme/sample/actions/variables",
       scenario,
     );
+    assertEquals(requests, ["0:1", "0:2"], scenario);
   }
 });
 
-Deno.test("wrapped listings accept a collection that shrinks while it is read", async () => {
-  // VAR_0 is deleted between pages: GitHub reports the smaller total and the
-  // offsets shift, so the second page is empty.
+Deno.test("a listing that changes between pages restarts and skips no items", async () => {
+  // VAR_0 is deleted after page 1. GitHub reports the smaller total and the
+  // offsets shift, so VAR_30 moves onto page 1 and page 2 comes back empty.
+  // Accepting that pass would keep the deleted VAR_0 and miss VAR_30.
+  const requests: string[] = [];
   const source = new GitHubRepositoryStateSource(
     scriptedVariablesClient([
-      { total: 31, names: firstThirty },
-      { total: 30, names: [] },
-    ]),
+      [{ total: 31, names: firstThirty }, { total: 30, names: [] }],
+      [{ total: 30, names: variableNames(1, 31) }],
+    ], requests),
     "acme",
   );
 
   assertEquals(
     (await source.getActionsVariables("sample")).map(({ name }) => name),
-    firstThirty,
+    variableNames(1, 31),
   );
+  assertEquals(requests, ["0:1", "0:2", "1:1"]);
+});
+
+Deno.test("a listing that keeps changing fails after bounded restarts", async () => {
+  const requests: string[] = [];
+  const source = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([
+      [
+        { total: 31, names: firstThirty },
+        { total: 32, names: ["VAR_29", "VAR_30"] },
+      ],
+    ], requests),
+    "acme",
+  );
+
+  await assertRejects(
+    () => source.getActionsVariables("sample"),
+    Error,
+    "changed while it was read in each of 3 attempts",
+  );
+  assertEquals(requests, ["0:1", "0:2", "0:1", "0:2", "0:1", "0:2"]);
 });
 
 Deno.test("wrapped listings without total_count keep the page-size rule", async () => {
   const source = new GitHubRepositoryStateSource(
-    scriptedVariablesClient([{ names: firstThirty }]),
+    scriptedVariablesClient([[{ names: firstThirty }]]),
     "acme",
   );
 

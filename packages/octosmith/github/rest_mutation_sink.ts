@@ -658,8 +658,13 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
     );
   }
 
-  /** Create or update one repository variable under an Actions or Agents base. */
-  async setVariable(base: string, variable: Variable): Promise<void> {
+  /**
+   * Create or update one repository variable under an Actions or Agents base.
+   *
+   * Private because `base` is not checked against the configured owner; the
+   * public entry points build it from the repository name.
+   */
+  private async setVariable(base: string, variable: Variable): Promise<void> {
     await this.verifyOwner();
     const existing = await this.#client.request<unknown | undefined>(
       "GET",
