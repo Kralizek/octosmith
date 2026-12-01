@@ -430,7 +430,7 @@ function createCli(
         }
 
         if (failed) {
-          throw new ApplyFailedError();
+          throw new ApplyFailedError(onlyRetryableFailures(report));
         }
 
         if (mode === "plan" && modeOptions.out !== undefined) {
@@ -985,10 +985,13 @@ async function createDefaultRuntime(
 }
 
 class ApplyFailedError extends Error {
-  constructor() {
+  constructor(readonly retryable = false) {
     super("Apply completed with failures");
   }
 }
+
+/** Exit code used when every failed repository is a retryable apply conflict. */
+const RETRYABLE_CONFLICT_EXIT_CODE = 3;
 
 class ValidationFailedError extends Error {
   constructor() {
@@ -996,11 +999,23 @@ class ValidationFailedError extends Error {
   }
 }
 
-function hasFailures(report: Report): boolean {
-  return report.repositories.some((repository) =>
+function failedRepositories(report: Report): readonly RepositoryReport[] {
+  return report.repositories.filter((repository) =>
     repository.status === "failed" ||
     repository.status === "partially-applied"
   );
+}
+
+function hasFailures(report: Report): boolean {
+  return failedRepositories(report).length > 0;
+}
+
+function onlyRetryableFailures(report: Report): boolean {
+  const failures = failedRepositories(report);
+  return failures.length > 0 &&
+    failures.every((repository) =>
+      repository.status === "failed" && repository.retryable === true
+    );
 }
 
 /** Return the CLI help text. */
@@ -1020,10 +1035,10 @@ export async function main(
     await createCli(options, args).parse(args);
     return 0;
   } catch (error) {
-    if (
-      error instanceof ApplyFailedError ||
-      error instanceof ValidationFailedError
-    ) {
+    if (error instanceof ApplyFailedError) {
+      return error.retryable ? RETRYABLE_CONFLICT_EXIT_CODE : 1;
+    }
+    if (error instanceof ValidationFailedError) {
       return 1;
     }
 

@@ -1,4 +1,5 @@
 import {
+  ApplyConflictError,
   buildApplyEvaluations,
   buildPlan,
   classifyResource,
@@ -256,6 +257,8 @@ export function createGitHubRuntime(
       if (!source || !loadedConfiguration) {
         throw new Error("GitHub runtime has not discovered repositories yet");
       }
+      // A fresh apply replans from live state on rerun; a saved plan cannot.
+      const retryable = recheckOptions.planSource === "fresh";
 
       const discovery = await discoverRepositories(
         client,
@@ -265,7 +268,7 @@ export function createGitHubRuntime(
       if (
         discovery.failures.length > 0 || discovery.repositories.length !== 1
       ) {
-        throw new Error("Resource selection changed after apply preparation");
+        throw new ApplyConflictError("selection_changed", { retryable });
       }
       const metadata = discovery.repositories[0];
       const classification = classifyResource(loadedConfiguration, metadata);
@@ -274,7 +277,7 @@ export function createGitHubRuntime(
           classification.status !== "fallback") ||
         classification.template !== resource.desired.template
       ) {
-        throw new Error("Resource template changed after apply preparation");
+        throw new ApplyConflictError("template_changed", { retryable });
       }
 
       const current = await readCurrentState(
@@ -304,7 +307,7 @@ export function createGitHubRuntime(
       const after = await hashCanonical(project(current));
 
       if (before.hash !== after.hash) {
-        throw new Error("Resource state changed after apply preparation");
+        throw new ApplyConflictError("state_changed", { retryable });
       }
 
       if (

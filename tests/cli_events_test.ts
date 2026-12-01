@@ -75,6 +75,29 @@ Deno.test("repository plan report maps to Hooksmith event document", () => {
   });
 });
 
+Deno.test("failed repository events carry additive error codes", () => {
+  const event = toRepositoryEvent(
+    "acme",
+    "apply",
+    {
+      repository: "api-service",
+      status: "failed",
+      items: [],
+      error: "Resource state changed after apply preparation",
+      errorCode: "state_changed",
+      retryable: true,
+    },
+    new Date("2026-09-20T11:00:00.000Z"),
+  );
+
+  assertEquals(event.data, {
+    items: [],
+    error: "Resource state changed after apply preparation",
+    errorCode: "state_changed",
+    retryable: true,
+  });
+});
+
 Deno.test("failed repository report retains error in Hooksmith event data", () => {
   const event = toRepositoryEvent(
     "acme",

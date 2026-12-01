@@ -129,6 +129,24 @@ The CLI returns:
 - `1` for validation errors, usage errors, command errors, failed repositories,
   partially applied repositories, or unmatched resources under the default
   policy
+- `3` for `apply` when every failed repository failed with a retryable
+  pre-mutation conflict (report `retryable: true`, see
+  [apply conflicts](plan-and-apply.md#apply-conflicts)) and no repository is
+  partially applied. Nothing was written to those repositories, so rerunning the
+  same fresh `apply` is safe. Any other failure in the same run, and every
+  conflict during `apply --plan`, exits `1` instead.
+
+For example, a wrapper can retry only benign races without parsing events:
+
+```sh
+for attempt in 1 2 3; do
+  status=0
+  octosmith apply --path ./configuration || status=$?
+  [ "$status" -ne 3 ] && exit "$status"
+  sleep 30
+done
+exit 3
+```
 
 ## Common options
 

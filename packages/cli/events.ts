@@ -2,6 +2,7 @@ import type { EventDocument } from "@hooksmith/core";
 import type {
   ApplyItemReport,
   PullRequestResult,
+  RepositoryErrorCode,
   RepositoryReport,
 } from "@octosmith/octosmith";
 import type { ApplyMode } from "./apply.ts";
@@ -10,6 +11,10 @@ import type { ApplyMode } from "./apply.ts";
 export interface RepositoryEventData {
   readonly items: readonly ApplyItemReport[];
   readonly error?: string;
+  /** Stable machine-readable code for `error`, when one is defined. */
+  readonly errorCode?: RepositoryErrorCode;
+  /** `true` when the failure happened before mutation and apply may be retried. */
+  readonly retryable?: boolean;
 }
 
 /** Convert a repository report into a resource event. */
@@ -39,6 +44,8 @@ export function toRepositoryEvent(
     data: {
       items: report.items,
       ...(report.error !== undefined && { error: report.error }),
+      ...(report.errorCode !== undefined && { errorCode: report.errorCode }),
+      ...(report.retryable !== undefined && { retryable: report.retryable }),
     },
   };
 }

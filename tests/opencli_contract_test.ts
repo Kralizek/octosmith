@@ -188,6 +188,7 @@ Deno.test("OpenCLI contract documents help alias and current exit behavior", asy
     [
       { code: 0, status: "OK" },
       { code: 1, status: "INTERNAL_CLI_ERROR" },
+      { code: 3, status: "CANCELED_ERROR" },
     ],
   );
 });
