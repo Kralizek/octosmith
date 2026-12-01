@@ -1,5 +1,6 @@
 import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import {
+  ApplyConflictError,
   type CurrentState,
   type ExecutableResourcePlan,
   loadConfigurationDirectory,
@@ -14,7 +15,12 @@ import type {
   ApplyPlanResult,
   RepositoryDiscoveryFailure,
 } from "@octosmith/octosmith";
-import { apply, type ApplyRuntime } from "../packages/cli/apply.ts";
+import {
+  apply,
+  type ApplyRuntime,
+  type RecheckOptions,
+} from "../packages/cli/apply.ts";
+import { main } from "../packages/cli/mod.ts";
 import { currentRepositorySettings } from "./plan/fixtures.ts";
 
 class FakeRuntime implements ApplyRuntime {
@@ -22,6 +28,11 @@ class FakeRuntime implements ApplyRuntime {
   readonly applied: Plan[] = [];
   readonly discoveredTargets: (string | undefined)[] = [];
   readonly readRepositories: string[] = [];
+  readonly recheckOptions: (RecheckOptions | undefined)[] = [];
+  /** Repositories whose recheck fails with a non-conflict error. */
+  readonly brokenOnRecheck = new Set<string>();
+  /** Repositories whose operations fail during mutation. */
+  readonly failOnApply = new Set<string>();
 
   constructor(
     readonly repositories: readonly RepositoryMetadata[],
@@ -73,10 +84,17 @@ class FakeRuntime implements ApplyRuntime {
 
   async recheck(
     resource: import("@octosmith/octosmith").ExecutableResourcePlan,
+    options?: RecheckOptions,
   ) {
+    this.recheckOptions.push(options);
     await this.read(resource.desired);
+    if (this.brokenOnRecheck.has(resource.desired.repository)) {
+      throw new Error("recheck read failed");
+    }
     if (this.staleOnRecheck.has(resource.desired.repository)) {
-      throw new Error("Resource state changed after apply preparation");
+      throw new ApplyConflictError("state_changed", {
+        retryable: options?.planSource === "fresh",
+      });
     }
   }
 
@@ -85,13 +103,17 @@ class FakeRuntime implements ApplyRuntime {
   ): Promise<ApplyPlanResult> {
     const plan = resource.plan;
     this.applied.push(plan);
+    const failed = this.failOnApply.has(plan.repository);
 
     return Promise.resolve({
       repository: plan.repository,
       operations: plan.operations.map((operation) => ({
         operation,
-        status: "applied" as const,
+        status: failed ? "failed" as const : "applied" as const,
       })),
+      ...(failed && plan.operations.length === 0 && {
+        error: "finish failed",
+      }),
     });
   }
 }
@@ -574,6 +596,181 @@ Deno.test("fresh apply rechecks the first resource after all resources are prepa
   }
 });
 
+Deno.test("fresh apply stops at a recheck conflict by default", async () => {
+  const root = await configurationDirectory(undefined, [
+    "first",
+    "second",
+    "third",
+  ]);
+  try {
+    const runtime = new FakeRuntime(
+      [metadata("first"), metadata("second")],
+      new Set(),
+      [],
+      new Set(["first"]),
+    );
+    const results = await applyResults(runtime, root, "apply");
+
+    assertEquals(runtime.applied, []);
+    assertEquals(
+      results.map((item) => [item.repository, item.status, item.errorCode]),
+      [["first", "failed", "state_changed"]],
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("fresh apply continues past recheck conflicts when opted in", async () => {
+  const root = await configurationDirectory(undefined, [
+    "first",
+    "second",
+    "third",
+  ]);
+  try {
+    const runtime = new FakeRuntime(
+      [metadata("first"), metadata("second"), metadata("third")],
+      new Set(),
+      [],
+      new Set(["first", "third"]),
+    );
+    const results = await applyResults(runtime, root, "apply", {
+      continueOnConflict: true,
+    });
+
+    assertEquals(runtime.applied.map((plan) => plan.repository), ["second"]);
+    assertEquals(
+      results.map((item) => [
+        item.repository,
+        item.status,
+        item.errorCode,
+        item.retryable,
+      ]),
+      [
+        ["first", "failed", "state_changed", true],
+        [
+          "second",
+          runtime.applied[0].operations.length === 0 ? "unchanged" : "applied",
+          undefined,
+          undefined,
+        ],
+        ["third", "failed", "state_changed", true],
+      ],
+    );
+    assertEquals(
+      runtime.recheckOptions.map((options) => options?.planSource),
+      ["fresh", "fresh", "fresh"],
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+for (
+  const failure of [
+    { name: "a failed mutation", configure: "failOnApply" },
+    { name: "a non-conflict recheck error", configure: "brokenOnRecheck" },
+  ] as const
+) {
+  Deno.test(
+    "continue-on-conflict still stops the run after " + failure.name,
+    async () => {
+      const root = await configurationDirectory(undefined, [
+        "first",
+        "second",
+        "third",
+      ]);
+      try {
+        const runtime = new FakeRuntime(
+          [metadata("first"), metadata("second"), metadata("third")],
+          new Set(),
+          [],
+          new Set(["first"]),
+        );
+        runtime[failure.configure].add("second");
+        const results = await applyResults(runtime, root, "apply", {
+          continueOnConflict: true,
+        });
+
+        assertEquals(
+          runtime.applied.map((plan) => plan.repository),
+          failure.configure === "failOnApply" ? ["second"] : [],
+        );
+        assertEquals(
+          results.map((item) => [item.repository, item.status]),
+          [
+            ["first", "failed"],
+            ["second", "failed"],
+          ],
+        );
+        assertEquals(results[1].retryable, undefined);
+      } finally {
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  );
+}
+
+for (
+  const scenario of [
+    { name: "only retryable conflicts", failOnApply: [], code: 3 },
+    {
+      name: "a conflict and a mutation failure",
+      failOnApply: ["second"],
+      code: 1,
+    },
+  ]
+) {
+  Deno.test(
+    "CLI continue-on-conflict exits " + scenario.code + " for " +
+      scenario.name,
+    async () => {
+      const root = await configurationDirectory(undefined, [
+        "first",
+        "second",
+        "third",
+      ]);
+      try {
+        const runtime = new FakeRuntime(
+          [metadata("first"), metadata("second")],
+          new Set(),
+          [],
+          new Set(["first"]),
+        );
+        for (const name of scenario.failOnApply) runtime.failOnApply.add(name);
+        const output: string[] = [];
+        const code = await main(
+          [
+            "apply",
+            "--path",
+            root,
+            "--format",
+            "json",
+            "--continue-on-conflict",
+          ],
+          {
+            runtime,
+            write: (value) => output.push(value),
+            writeError: () => {},
+          },
+        );
+
+        assertEquals(code, scenario.code);
+        assertEquals(runtime.applied.map((plan) => plan.repository), [
+          "second",
+        ]);
+        const report = JSON.parse(output.join("\n"));
+        assertEquals(
+          report.repositories.map((item: RepositoryReport) => item.repository),
+          ["first", "second"],
+        );
+      } finally {
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  );
+}
+
 Deno.test("fresh apply prepares all resources before the first mutation", async () => {
   const root = await configurationDirectory();
   try {
@@ -716,6 +913,7 @@ Deno.test("apply isolates repository failures", async () => {
 
 async function configurationDirectory(
   settings?: { readonly unmatchedRepositories?: "error" | "ignore" },
+  names: readonly string[] = ["sample", "broken"],
 ): Promise<string> {
   const root = await Deno.makeTempDir();
   await Deno.mkdir(root + "/templates");
@@ -745,8 +943,7 @@ async function configurationDirectory(
       "match:",
       "  include:",
       "    names:",
-      "      - sample",
-      "      - broken",
+      ...names.map((name) => "      - " + name),
       "repository:",
       "  settings:",
       "    has_issues: false",
@@ -847,7 +1044,10 @@ async function applyResults(
   runtime: ApplyRuntime,
   root: string,
   mode: "plan" | "apply",
-  options: { readonly values?: (name: string) => string } = {},
+  options: {
+    readonly values?: (name: string) => string;
+    readonly continueOnConflict?: boolean;
+  } = {},
 ): Promise<RepositoryReport[]> {
   const loaded = await loadConfigurationDirectory(root);
   const results: RepositoryReport[] = [];

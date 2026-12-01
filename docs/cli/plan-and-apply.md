@@ -197,6 +197,21 @@ Apply is not transactional. If one operation fails, earlier operations for that
 repository may already have been applied. Remaining operations for that
 repository are skipped, and Octosmith stops before mutating later repositories.
 
+By default, a repository that fails its pre-mutation recheck with an
+[apply conflict](#apply-conflicts) also stops the run, and later repositories
+are not evaluated. Use `--continue-on-conflict` to report the conflicting
+repository as `failed` and continue with the next one:
+
+```sh
+GITHUB_TOKEN=... octosmith apply --path ./configuration --continue-on-conflict
+```
+
+This is safe because the recheck runs before anything is written to that
+repository. A partially applied repository, a failed operation, or any other
+error still stops the run. The command exits non-zero if any repository failed:
+`3` when every failure is a retryable conflict, otherwise `1`. The flag also
+applies to `apply --plan`.
+
 ## Secret opt-in
 
 Both `plan` and fresh `apply` accept an optional boolean:

@@ -203,6 +203,9 @@ function createCli(
       command.option(
         "--plan <path:string>",
         "Apply a persisted plan artifact.",
+      ).option(
+        "--continue-on-conflict",
+        "Continue with later repositories when one fails its pre-mutation recheck.",
       );
     }
 
@@ -222,6 +225,7 @@ function createCli(
           readonly skipMissingValues?: boolean;
           readonly includeSecrets?: boolean;
           readonly quiet?: boolean;
+          readonly continueOnConflict?: boolean;
         };
 
         if (modeOptions.template === "") {
@@ -348,6 +352,7 @@ function createCli(
                 {
                   skipMissingValues: modeOptions.skipMissingValues,
                   onPullRequest,
+                  continueOnConflict: modeOptions.continueOnConflict,
                 },
               );
             } catch (error) {
@@ -369,6 +374,7 @@ function createCli(
               ...(template !== undefined && { template }),
               skipMissingValues: modeOptions.skipMissingValues,
               includeSecrets: modeOptions.includeSecrets,
+              continueOnConflict: modeOptions.continueOnConflict,
               onRepositoryApplied,
               onPullRequest,
               onResourceInspected: (resource) =>
