@@ -303,6 +303,58 @@ Deno.test("Agents collections follow total_count when GitHub caps page size", as
   ]);
 });
 
+Deno.test("Actions and environment variables are read past GitHub's 30-item page cap", async () => {
+  const requests: string[] = [];
+  const names = Array.from({ length: 31 }, (_, index) => "VAR_" + index);
+  const client: GitHubClient = {
+    request<T>(method: string, path: string): Promise<T> {
+      throw new Error("Unexpected request: " + method + " " + path);
+    },
+    get<T>(
+      path: string,
+      query: Readonly<Record<string, GitHubQueryValue>> = {},
+    ): Promise<T> {
+      const page = Number(query.page);
+      requests.push(path + "?page=" + page);
+      // per_page=100 is requested, but GitHub returns at most 30 variables.
+      const variables = names.slice((page - 1) * 30, page * 30).map((name) => ({
+        name,
+        value: name.toLowerCase(),
+      }));
+      if (path === "/repos/acme/sample/actions/variables") {
+        return Promise.resolve({ total_count: names.length, variables } as T);
+      }
+      if (path === "/repos/acme/sample/environments") {
+        return Promise.resolve({
+          total_count: 1,
+          environments: [{ name: "production" }],
+        } as T);
+      }
+      if (path === "/repos/acme/sample/environments/production/secrets") {
+        return Promise.resolve({ total_count: 0, secrets: [] } as T);
+      }
+      if (path === "/repos/acme/sample/environments/production/variables") {
+        return Promise.resolve({ total_count: names.length, variables } as T);
+      }
+      throw new Error("Unexpected request: " + path);
+    },
+  };
+  const source = new GitHubRepositoryStateSource(client, "acme");
+
+  const variables = await source.getActionsVariables("sample");
+  const environments = await source.getEnvironments("sample");
+
+  assertEquals(variables.map(({ name }) => name), names);
+  assertEquals(environments[0].variables.map(({ name }) => name), names);
+  assertEquals(
+    requests.filter((request) => request.includes("/actions/variables")),
+    [
+      "/repos/acme/sample/actions/variables?page=1",
+      "/repos/acme/sample/actions/variables?page=2",
+    ],
+  );
+});
+
 class MappingStateClient implements GitHubClient {
   request<T>(
     method: string,

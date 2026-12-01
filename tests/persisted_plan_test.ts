@@ -3710,5 +3710,15 @@ Deno.test("persisted plans carry Agents operations without secret values", async
     parsed.resources[0].evaluations.map(({ type }) => type),
     ["agents-secret", "agents-secret", "agents-variable", "agents-variable"],
   );
-  assertEquals(serialized.includes("secret-material"), false);
+  // A stored secret operation names its runtime source; the value is resolved
+  // only at apply time. tests/secret_policy_test.ts checks the serialized plan
+  // never contains a resolved value.
+  assertEquals(
+    parsed.resources[0].operations.flatMap((operation) =>
+      operation.type === "set-agents-secret"
+        ? [Object.keys(operation.secret).sort()]
+        : []
+    ),
+    [["name", "source"]],
+  );
 });

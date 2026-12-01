@@ -343,6 +343,12 @@ Secrets whose names start with `COPILOT_MCP_` are passed only to MCP servers.
 > migrate values written to that environment later, so an `environments` entry
 > named `copilot` no longer reaches Copilot. Move its `secrets` and `variables`
 > to `repository.agents`.
+>
+> Under `collection_management: strict`, a declared `agents.secrets` or
+> `agents.variables` list is authoritative: Agents values that GitHub migrated
+> from the `copilot` environment, or that someone added by hand, are removed
+> unless the template lists them. Run `plan` first and check for
+> `Agents secret ... — remove` and `Agents variable ... — remove` lines.
 
 Planning reads the repository's Agents secrets and variables only when the
 template declares them. If GitHub refuses that read, for example because the

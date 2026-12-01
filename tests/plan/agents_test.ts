@@ -318,3 +318,19 @@ Deno.test("owned state projects Agents values by collection mode", () => {
     },
   );
 });
+
+Deno.test("strict Agents blocks without declared lists remove nothing", () => {
+  // Manual secret mode resolves a secrets-only Agents block to `agents: {}`.
+  const current = currentState({
+    agents: { secrets: ["KEEP"], variables: [{ name: "KEEP", value: "x" }] },
+  });
+  const desired: DesiredState = {
+    repository: "sample",
+    template: "code",
+    collections: "strict",
+    agents: {},
+  };
+
+  assertEquals(buildPlan(current, desired).operations, []);
+  assertEquals(projectOwnedCurrentState(current, desired).agents, undefined);
+});

@@ -369,6 +369,13 @@ for (const originalMode of ["automatic", "manual"] as const) {
         assertEquals(serialized.includes(secretValue), false);
         const artifact = parsePersistedPlanArtifact(JSON.parse(serialized));
         assertEquals(artifact.version, 2);
+        // The value check above covers Agents secrets only if they were planned.
+        assertEquals(
+          artifact.resources[0].operations.some((operation) =>
+            operation.type === "set-agents-secret"
+          ),
+          originalMode === "automatic",
+        );
         assertEquals(
           artifact.resources[0].secretsExcluded,
           originalMode === "manual" ? true : undefined,
