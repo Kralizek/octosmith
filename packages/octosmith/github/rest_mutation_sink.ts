@@ -15,6 +15,7 @@ import type {
 } from "../mod.ts";
 import { type GitHubClient, GitHubRequestError } from "./client.ts";
 import { withAgentsDiagnostics } from "./agents_errors.ts";
+import { getAllWrappedPages } from "./pagination.ts";
 import {
   assertAuthenticatedPersonalOwner,
   assertOwnerSupportsOperation,
@@ -1065,29 +1066,6 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
   private repo(repository: string): string {
     return "/repos/" + encodeURIComponent(this.#owner) + "/" +
       encodeURIComponent(repository);
-  }
-}
-
-const PAGE_SIZE = 100;
-
-async function getAllWrappedPages<T>(
-  client: GitHubClient,
-  path: string,
-  field: string,
-): Promise<readonly T[]> {
-  const result: T[] = [];
-
-  for (let page = 1;; page++) {
-    const response = await client.get<Record<string, unknown>>(path, {
-      per_page: PAGE_SIZE,
-      page,
-    });
-    const items = Reflect.get(response, field) as readonly T[];
-    result.push(...items);
-
-    if (items.length < PAGE_SIZE) {
-      return result;
-    }
   }
 }
 

@@ -252,6 +252,64 @@ Deno.test("environment sync preserves sparse siblings and paginates strict clean
   );
 });
 
+Deno.test("environment sync reads variables past GitHub's 30-item page cap", async () => {
+  // GitHub returns at most 30 variables per page even when per_page=100.
+  const names = Array.from({ length: 31 }, (_, index) => "VAR_" + index);
+  const calls: string[] = [];
+  const client: GitHubClient = {
+    request<T>(method: string, path: string): Promise<T> {
+      calls.push(method + " " + path);
+      return Promise.resolve(undefined as T);
+    },
+    get<T>(
+      path: string,
+      query: Readonly<Record<string, GitHubQueryValue>> = {},
+    ): Promise<T> {
+      const page = Number(query.page);
+      calls.push("GET " + path + "?page=" + page);
+      if (path.endsWith("/variables")) {
+        return Promise.resolve({
+          total_count: names.length,
+          variables: names.slice((page - 1) * 30, page * 30).map((name) => ({
+            name,
+            value: "old",
+          })),
+        } as T);
+      }
+      return Promise.resolve({ total_count: 0, secrets: [] } as T);
+    },
+  };
+  const sink = new GitHubRepositoryMutationSink({
+    client,
+    owner: "acme",
+    secretValue: () => "unused",
+  });
+
+  await sink.apply("sample", {
+    type: "update-environment",
+    collections: "strict",
+    environment: {
+      name: "production",
+      variables: [{ name: "VAR_30", value: "new" }],
+    },
+  });
+
+  const base = "/repos/acme/sample/environments/production/variables";
+  // VAR_30 is only on page 2: it must be updated, not created, and kept.
+  assertEquals(
+    calls.filter((call) =>
+      call.includes("/variables") && !call.startsWith("DELETE")
+    ),
+    [base + "?page=1", base + "?page=2", "PATCH " + base + "/VAR_30"]
+      .map((call) => call.startsWith("PATCH") ? call : "GET " + call),
+  );
+  assertEquals(
+    calls.filter((call) => call.startsWith("DELETE")).length,
+    30,
+  );
+  assertEquals(calls.includes("DELETE " + base + "/VAR_30"), false);
+});
+
 Deno.test("manual secret policy never reaches secret transport on environment create or update", async () => {
   const client = new EnvironmentClient();
   const sink = new GitHubRepositoryMutationSink({
