@@ -1,4 +1,5 @@
 import {
+  ApplyConflictError,
   type ApplyOperationResult,
   type ApplyPlanResult,
   assertPersistedOperationsExecutable,
@@ -25,7 +26,15 @@ export interface RecheckOptions {
 }
 
 /** Options for executing already-built resource plans. */
-export interface ExecuteExecutableResourcesOptions extends RecheckOptions {}
+export interface ExecuteExecutableResourcesOptions extends RecheckOptions {
+  /**
+   * Report a repository that fails its pre-mutation recheck with an
+   * {@link ApplyConflictError} and continue with the next repository, instead
+   * of stopping the run. Nothing was written to that repository. Failures
+   * during mutation always stop the run.
+   */
+  readonly continueOnConflict?: boolean;
+}
 
 /** Minimal runtime capability required to execute an already-built plan. */
 export interface ExecutablePlanRuntime {
@@ -58,7 +67,17 @@ export async function executeExecutableResources(
   for (const resource of resources) {
     try {
       await runtime.recheck(resource, { planSource: options.planSource });
+    } catch (error) {
+      await onRepositoryApplied(failedReport(resource, error));
+      // The recheck runs before any mutation of this repository, so a
+      // conflict leaves it untouched and later repositories remain safe.
+      if (options.continueOnConflict && error instanceof ApplyConflictError) {
+        continue;
+      }
+      break;
+    }
 
+    try {
       const applied = await runtime.apply(resource, onPullRequest);
       await onRepositoryApplied(
         reportAppliedRepository(
@@ -77,19 +96,29 @@ export async function executeExecutableResources(
         break;
       }
     } catch (error) {
+      // Anything thrown once mutation has started may follow partial writes,
+      // so it is never reported as retryable, even if it is a typed conflict.
+      const report = failedReport(resource, error);
       await onRepositoryApplied(
-        reportFailedRepository(
-          resource.desired.repository,
-          error,
-          resource.desired.template,
-          resource.desired.templateName,
-          resource.diagnostics,
-          resource.evaluations,
-        ),
+        report.retryable === true ? { ...report, retryable: false } : report,
       );
       break;
     }
   }
+}
+
+function failedReport(
+  resource: ExecutableResourcePlan,
+  error: unknown,
+): RepositoryReport {
+  return reportFailedRepository(
+    resource.desired.repository,
+    error,
+    resource.desired.template,
+    resource.desired.templateName,
+    resource.diagnostics,
+    resource.evaluations,
+  );
 }
 
 function containsFailure(

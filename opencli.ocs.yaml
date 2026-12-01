@@ -115,6 +115,9 @@ commands:
       - name: plan
         type: string
         summary: Apply a persisted plan artifact.
+      - name: continue-on-conflict
+        type: boolean
+        summary: Continue with later repositories when one fails its pre-mutation recheck; mutation failures still stop the run.
       - name: include-secrets
         type: boolean
         summary: Include secrets in fresh apply; false honors configuration. Ignored with --plan.

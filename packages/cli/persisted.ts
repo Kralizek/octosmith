@@ -65,6 +65,8 @@ export async function applyPersistedPlan(
     readonly onPullRequest?: (
       result: PullRequestResult,
     ) => void | Promise<void>;
+    /** Continue with later repositories after a pre-mutation recheck conflict. */
+    readonly continueOnConflict?: boolean;
   } = {},
 ): Promise<PersistedPlanPreflight> {
   if (options.skipMissingValues) {
@@ -171,6 +173,7 @@ export async function applyPersistedPlan(
     prepared,
     onResourceApplied,
     options.onPullRequest,
+    { continueOnConflict: options.continueOnConflict },
   );
   return preflight;
 }

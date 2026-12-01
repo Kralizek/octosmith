@@ -115,6 +115,17 @@ Deno.test("OpenCLI contract exposes runtime exclusions for plan and direct apply
   }
 });
 
+Deno.test("OpenCLI contract exposes continue-on-conflict only for apply", async () => {
+  const document = await loadContract();
+  const hasFlag = (commandName: string) =>
+    document.commands[commandName].flags?.some((flag) =>
+      flag.name === "continue-on-conflict"
+    ) ?? false;
+
+  assertEquals(hasFlag("octosmith apply"), true);
+  assertEquals(hasFlag("octosmith plan"), false);
+});
+
 Deno.test("OpenCLI contract gives resource list configuration and output flags", async () => {
   const document = await loadContract();
   const command = document.commands["octosmith resource list"];

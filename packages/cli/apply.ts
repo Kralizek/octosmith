@@ -369,6 +369,8 @@ export interface ApplyOptions {
   readonly onPlanBuilt?: (
     resource: ExecutableResourcePlan,
   ) => void | Promise<void>;
+  /** Continue with later repositories after a pre-mutation recheck conflict. */
+  readonly continueOnConflict?: boolean;
 }
 
 /** Plan or apply configuration for the targeted resource set. */
@@ -545,7 +547,10 @@ export async function apply(
     prepared,
     options.onRepositoryApplied,
     options.onPullRequest,
-    { planSource: "fresh" },
+    {
+      planSource: "fresh",
+      continueOnConflict: options.continueOnConflict,
+    },
   );
 }
 

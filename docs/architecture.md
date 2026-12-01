@@ -405,6 +405,12 @@ The execution boundary is not a GitHub transaction. A remote failure or change
 after a recheck can still interrupt execution; file writes retain their
 concurrency checks and execution stops on the first failed operation.
 
+A failed recheck is different: it happens before the repository is mutated. With
+the opt-in `continueOnConflict` execution option, a typed `ApplyConflictError`
+from the recheck is reported and execution continues with the next prepared
+resource. Every other recheck error, and every failure after the recheck, still
+stops execution.
+
 ## Reporting
 
 Repository reports are structured data first. Text and JSON are presentation
