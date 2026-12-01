@@ -46,6 +46,20 @@ export interface Scenario {
   readonly expectFailure?: "before-create" | "after-create";
 }
 
+interface AgentsReport {
+  readonly repositories: {
+    readonly items: {
+      readonly type: string;
+      readonly status: string;
+      readonly details: { readonly name?: string; readonly action?: string };
+    }[];
+  }[];
+}
+
+function describeItem(item: AgentsReport["repositories"][0]["items"][0]) {
+  return item.type + " " + item.details.name + " " + item.details.action;
+}
+
 interface Repository {
   readonly id: number;
   readonly name: string;
@@ -207,12 +221,13 @@ export class E2ERuntime {
 
   async #execute(
     args: string[],
+    env: Readonly<Record<string, string>> = {},
   ): Promise<{ code: number; stdout: string; stderr: string }> {
     const child = await new Deno.Command(Deno.execPath(), {
       args: ["run", "-A", "packages/cli/mod.ts", ...args],
       stdout: "piped",
       stderr: "piped",
-      env: { GIT_TERMINAL_PROMPT: "0" },
+      env: { GIT_TERMINAL_PROMPT: "0", ...env },
     }).output();
     return {
       code: child.code,
@@ -500,6 +515,264 @@ export class E2ERuntime {
         await this.#recordId(name, repository.id);
       }
       await this.cleanup();
+    }
+  }
+
+  /**
+   * Exercise repository Agents secrets and variables end to end: creation,
+   * pagination past GitHub's 30-variable page cap, explicit ownership, strict
+   * removal and value updates. The secret value is random per run and must
+   * never appear in any output or evidence file.
+   */
+  async runAgentsLifecycle(): Promise<void> {
+    const scenario = "agents";
+    const name = this.#prefix + scenario;
+    await this.#register(name);
+    const secretValue = "e2e-agents-" + crypto.randomUUID();
+    const env = {
+      E2E_AGENTS_SECRET: secretValue,
+      E2E_AGENTS_FEED: "https://feed.e2e.test/" + this.#prefix,
+    };
+    const outputs: string[] = [];
+    const run = async (step: string, args: string[]) => {
+      const result = await this.#execute(args, env);
+      outputs.push(result.stdout, result.stderr);
+      await Deno.writeTextFile(
+        join(this.#results, scenario + "-" + step + ".json"),
+        result.stdout ||
+          JSON.stringify({ exit: result.code, stderr: result.stderr }),
+      );
+      return result;
+    };
+    const bulk = Array.from({ length: 31 }, (_, index) => ({
+      name: "BULK_" + String(index).padStart(2, "0"),
+      value: "value-" + index,
+    }));
+    const root = join(this.#results, "workspaces", scenario);
+    try {
+      await this.#writeAgentsConfiguration(root, name, "explicit", {
+        secrets: [{ from: "E2E_AGENTS_SECRET", to: "FEED_CLIENT_ID" }],
+        variables: [
+          { name: "REGION", value: "eu-north-1" },
+          { from: "E2E_AGENTS_FEED", to: "FEED_URI_PREFIX" },
+          ...bulk,
+        ],
+      });
+
+      const creation = await run("creation", [
+        "resource",
+        "create",
+        "scenario",
+        "--path",
+        root,
+        "--name",
+        name,
+        "--visibility",
+        "private",
+        "--format",
+        "json",
+      ]);
+      if (creation.code !== 0) {
+        // Creation omits provider error messages by design. An ordinary plan
+        // against the retained repository reports the underlying reason,
+        // such as a missing Agent secrets or Agent variables permission.
+        const diagnosis = await this.#repository(name)
+          ? await run("diagnosis", ["plan", "--path", root, "--format", "json"])
+          : undefined;
+        const reason = diagnosis &&
+          (JSON.parse(diagnosis.stdout || "{}") as {
+            repositories?: { error?: string }[];
+          }).repositories?.[0]?.error;
+        throw new Error(
+          "Agents creation failed: " +
+            (reason ?? (creation.stderr || "see agents-creation.json")),
+        );
+      }
+      assertEquals(JSON.parse(creation.stdout).status, "completed");
+      const repo = await this.#repository(name);
+      assert(repo && safeRepository(this.#prefix, repo, E2E_OWNER));
+      await this.#recordId(name, repo.id);
+
+      assertEquals(await this.#agentsSecrets(name), ["FEED_CLIENT_ID"]);
+      assertEquals(
+        await this.#agentsVariables(name),
+        new Map([
+          ["REGION", "eu-north-1"],
+          ["FEED_URI_PREFIX", env.E2E_AGENTS_FEED],
+          ...bulk.map((item) => [item.name, item.value] as const),
+        ]),
+        "Created Agents variables",
+      );
+
+      // Secrets are written on every apply because GitHub never returns
+      // values; every variable, including those past the first 30-item
+      // page, must be recognized as current.
+      assertEquals(
+        await this.#plannedItems(run, "replan", root),
+        ["agents-secret FEED_CLIENT_ID set"],
+      );
+
+      await this.#client.request(
+        "POST",
+        "/repos/" + E2E_OWNER + "/" + name + "/agents/variables",
+        { body: { name: "UNMANAGED", value: "hand-made" } },
+      );
+      await this.#writeAgentsConfiguration(root, name, "strict", {
+        secrets: [],
+        variables: [
+          { name: "REGION", value: "eu-west-1" },
+          { from: "E2E_AGENTS_FEED", to: "FEED_URI_PREFIX" },
+          ...bulk,
+        ],
+      });
+      const strict = await run("strict-apply", [
+        "apply",
+        "--path",
+        root,
+        "--format",
+        "json",
+      ]);
+      assertEquals(
+        strict.code,
+        0,
+        "Strict Agents apply failed: " + strict.stderr,
+      );
+      const applied = (JSON.parse(strict.stdout) as AgentsReport)
+        .repositories[0].items
+        .filter((item) => item.status === "applied")
+        .map(describeItem)
+        .sort();
+      assertEquals(applied, [
+        "agents-secret FEED_CLIENT_ID remove",
+        "agents-variable REGION update",
+        "agents-variable UNMANAGED remove",
+      ]);
+      assertEquals(await this.#agentsSecrets(name), []);
+      const variables = await this.#agentsVariables(name);
+      assertEquals(variables.get("REGION"), "eu-west-1");
+      assertEquals(variables.has("UNMANAGED"), false);
+      assertEquals(variables.size, 33, "Bulk variables must survive strict");
+
+      assertEquals(await this.#plannedItems(run, "final-plan", root), []);
+
+      const evidence = [...outputs];
+      for await (const entry of Deno.readDir(this.#results)) {
+        if (entry.isFile && entry.name.startsWith(scenario + "-")) {
+          evidence.push(
+            await Deno.readTextFile(join(this.#results, entry.name)),
+          );
+        }
+      }
+      assert(
+        evidence.every((text) => !text.includes(secretValue)),
+        "Agents secret value leaked into output or evidence",
+      );
+    } finally {
+      const repository = await this.#repository(name);
+      if (repository) {
+        assert(
+          safeRepository(this.#prefix, repository, E2E_OWNER),
+          "Unexpected repository identity during scenario cleanup",
+        );
+        await this.#recordId(name, repository.id);
+      }
+      await this.cleanup();
+    }
+  }
+
+  async #writeAgentsConfiguration(
+    root: string,
+    name: string,
+    collections: "explicit" | "strict",
+    agents: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    await Deno.mkdir(join(root, "templates"), { recursive: true });
+    await Deno.writeTextFile(
+      join(root, "octosmith.yml"),
+      stringify({
+        version: 1,
+        [E2E_OWNER_TYPE === "User" ? "owner" : "organization"]: E2E_OWNER,
+        repositories: {
+          scope: { include: { names: [name], visibility: "private" } },
+          settings: { collection_management: collections },
+          file_changes: { mode: "direct" },
+        },
+      }),
+    );
+    await Deno.writeTextFile(
+      join(root, "templates", "scenario.yml"),
+      stringify({
+        version: 1,
+        kind: "repository",
+        match: { include: { names: [name] } },
+        repository: {
+          settings: {
+            visibility: "private",
+            default_branch: "main",
+            has_issues: false,
+          },
+          agents,
+        },
+      }),
+    );
+  }
+
+  async #plannedItems(
+    run: (
+      step: string,
+      args: string[],
+    ) => Promise<{ code: number; stdout: string; stderr: string }>,
+    step: string,
+    root: string,
+  ): Promise<string[]> {
+    const plan = await run(step, ["plan", "--path", root, "--format", "json"]);
+    assertEquals(plan.code, 0, "Agents plan failed: " + plan.stderr);
+    const report = JSON.parse(plan.stdout) as AgentsReport;
+    assertEquals(report.repositories.length, 1);
+    return report.repositories[0].items
+      .filter((item) => item.status === "planned")
+      .map(describeItem)
+      .sort();
+  }
+
+  async #agentsSecrets(name: string): Promise<string[]> {
+    const names: string[] = [];
+    for (let page = 1;; page++) {
+      const response = await this.#client.get<{
+        total_count: number;
+        secrets: { name: string }[];
+      }>("/repos/" + E2E_OWNER + "/" + name + "/agents/secrets", {
+        per_page: 30,
+        page,
+      });
+      names.push(...response.secrets.map((secret) => secret.name));
+      if (
+        response.secrets.length === 0 || names.length >= response.total_count
+      ) {
+        return names.sort();
+      }
+    }
+  }
+
+  async #agentsVariables(name: string): Promise<Map<string, string>> {
+    const values = new Map<string, string>();
+    for (let page = 1;; page++) {
+      const response = await this.#client.get<{
+        total_count: number;
+        variables: { name: string; value: string }[];
+      }>("/repos/" + E2E_OWNER + "/" + name + "/agents/variables", {
+        per_page: 30,
+        page,
+      });
+      for (const variable of response.variables) {
+        values.set(variable.name, variable.value);
+      }
+      if (
+        response.variables.length === 0 ||
+        values.size >= response.total_count
+      ) {
+        return values;
+      }
     }
   }
 
