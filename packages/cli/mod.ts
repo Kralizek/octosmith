@@ -206,6 +206,12 @@ function createCli(
       ).option(
         "--continue-on-conflict",
         "Continue with later repositories when one fails its pre-mutation recheck.",
+      ).option(
+        "--retry-conflicts <count:integer>",
+        "Re-plan and retry repositories that fail with a retryable conflict, up to this many times.",
+      ).option(
+        "--retry-delay <duration:string>",
+        "Delay before each conflict retry, e.g. 30s, 2m or 500ms (default: 30s).",
       );
     }
 
@@ -226,6 +232,8 @@ function createCli(
           readonly includeSecrets?: boolean;
           readonly quiet?: boolean;
           readonly continueOnConflict?: boolean;
+          readonly retryConflicts?: number;
+          readonly retryDelay?: string;
         };
 
         if (modeOptions.template === "") {
@@ -262,6 +270,26 @@ function createCli(
         if (commandOptions.quiet && commandOptions.format === "json") {
           throw new Error("Cannot combine --quiet with --format json");
         }
+        const retryConflicts = modeOptions.retryConflicts ?? 0;
+        if (
+          !Number.isInteger(retryConflicts) || retryConflicts < 0 ||
+          retryConflicts > MAX_CONFLICT_RETRIES
+        ) {
+          throw new Error(
+            "--retry-conflicts must be an integer from 0 to " +
+              MAX_CONFLICT_RETRIES,
+          );
+        }
+        if (modeOptions.retryDelay !== undefined && retryConflicts === 0) {
+          throw new Error("--retry-delay requires --retry-conflicts");
+        }
+        if (modeOptions.plan !== undefined && retryConflicts > 0) {
+          throw new Error(
+            "Cannot combine --retry-conflicts with --plan. " +
+              "A saved plan cannot be re-planned; create a new plan instead.",
+          );
+        }
+        const retryDelayMs = parseRetryDelay(modeOptions.retryDelay ?? "30s");
 
         const format = parseOutputFormat(commandOptions.format);
         const runtime = options.runtime ??
@@ -375,6 +403,7 @@ function createCli(
               skipMissingValues: modeOptions.skipMissingValues,
               includeSecrets: modeOptions.includeSecrets,
               continueOnConflict: modeOptions.continueOnConflict,
+              ...(retryConflicts > 0 && { retryConflicts, retryDelayMs }),
               onRepositoryApplied,
               onPullRequest,
               onResourceInspected: (resource) =>
@@ -998,6 +1027,32 @@ class ApplyFailedError extends Error {
 
 /** Exit code used when every failed repository is a retryable apply conflict. */
 const RETRYABLE_CONFLICT_EXIT_CODE = 3;
+
+/** Upper bound for `--retry-conflicts`. */
+const MAX_CONFLICT_RETRIES = 10;
+
+/** Upper bound for `--retry-delay`: one hour. */
+const MAX_RETRY_DELAY_MS = 60 * 60 * 1000;
+
+/** Parse `--retry-delay`: an integer with an optional `ms`, `s` or `m` unit. */
+function parseRetryDelay(value: string): number {
+  const match = /^(\d+)(ms|s|m)?$/.exec(value.trim());
+  if (match === null) {
+    throw new Error(
+      "--retry-delay must be a duration such as 30s, 2m or 500ms",
+    );
+  }
+  const amount = Number(match[1]);
+  const milliseconds = match[2] === "ms"
+    ? amount
+    : match[2] === "m"
+    ? amount * 60_000
+    : amount * 1000;
+  if (milliseconds > MAX_RETRY_DELAY_MS) {
+    throw new Error("--retry-delay must not exceed 60m");
+  }
+  return milliseconds;
+}
 
 class ValidationFailedError extends Error {
   constructor() {

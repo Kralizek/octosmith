@@ -130,8 +130,10 @@ A failed `resource.applied` event carries the repository's `error` text in
 `data.error`. Pre-mutation apply conflicts also carry the additive
 `data.errorCode` (`selection_changed`, `template_changed` or `state_changed`),
 `data.retryable` and, for `state_changed`, `data.changed` (owned-state paths,
-never values); see [apply conflicts](cli/plan-and-apply.md#apply-conflicts).
-Consumers should match on `errorCode` rather than on the message text:
+never values). With `apply --retry-conflicts`, a retried repository emits a
+single `resource.applied` event after its final attempt, with `data.attempts`;
+see [apply conflicts](cli/plan-and-apply.md#apply-conflicts). Consumers should
+match on `errorCode` rather than on the message text:
 
 ```json
 {

@@ -118,6 +118,13 @@ commands:
       - name: continue-on-conflict
         type: boolean
         summary: Continue with later repositories when one fails its pre-mutation recheck; mutation failures still stop the run.
+      - name: retry-conflicts
+        type: integer
+        summary: Re-plan and retry only repositories that fail with a retryable conflict, up to this many times (0-10). Implies continue-on-conflict; not with --plan.
+      - name: retry-delay
+        type: string
+        default: "30s"
+        summary: Delay before each conflict retry pass, such as 30s, 2m or 500ms (max 60m). Requires --retry-conflicts.
       - name: include-secrets
         type: boolean
         summary: Include secrets in fresh apply; false honors configuration. Ignored with --plan.

@@ -35,6 +35,8 @@ class FakeRuntime implements ApplyRuntime {
   readonly failOnApply = new Set<string>();
   /** Repositories whose mutation phase throws a typed retryable conflict. */
   readonly conflictOnApply = new Set<string>();
+  /** Remaining recheck conflicts per repository before it rechecks cleanly. */
+  readonly conflictsRemaining = new Map<string, number>();
 
   constructor(
     readonly repositories: readonly RepositoryMetadata[],
@@ -46,7 +48,9 @@ class FakeRuntime implements ApplyRuntime {
   discover(_loaded: LoadedConfiguration, repository?: string) {
     this.discoveredTargets.push(repository);
     return Promise.resolve({
-      repositories: this.repositories,
+      repositories: repository === undefined
+        ? this.repositories
+        : this.repositories.filter((item) => item.name === repository),
       failures: this.discoveryFailures,
     });
   }
@@ -92,6 +96,14 @@ class FakeRuntime implements ApplyRuntime {
     await this.read(resource.desired);
     if (this.brokenOnRecheck.has(resource.desired.repository)) {
       throw new Error("recheck read failed");
+    }
+    const remaining = this.conflictsRemaining.get(resource.desired.repository);
+    if (remaining !== undefined && remaining > 0) {
+      this.conflictsRemaining.set(resource.desired.repository, remaining - 1);
+      throw new ApplyConflictError("state_changed", {
+        retryable: options?.planSource === "fresh",
+        changed: ["settings.hasIssues"],
+      });
     }
     if (this.staleOnRecheck.has(resource.desired.repository)) {
       throw new ApplyConflictError("state_changed", {
@@ -811,6 +823,237 @@ for (
           report.repositories.map((item: RepositoryReport) => item.repository),
           ["first", "second"],
         );
+      } finally {
+        await Deno.remove(root, { recursive: true });
+      }
+    },
+  );
+}
+
+async function retryResults(
+  runtime: FakeRuntime,
+  retryConflicts: number,
+): Promise<{ results: RepositoryReport[]; delays: number[] }> {
+  const root = await configurationDirectory(undefined, [
+    "first",
+    "second",
+    "third",
+  ]);
+  try {
+    const loaded = await loadConfigurationDirectory(root);
+    const results: RepositoryReport[] = [];
+    const delays: number[] = [];
+    await apply(runtime, loaded, {
+      mode: "apply",
+      retryConflicts,
+      retryDelayMs: 1500,
+      sleep: (milliseconds) => {
+        delays.push(milliseconds);
+        return Promise.resolve();
+      },
+      onRepositoryApplied: (report) => {
+        results.push(report);
+      },
+    });
+    return { results, delays };
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+Deno.test("conflict retries re-plan only the conflicting repository and report it once", async () => {
+  const runtime = new FakeRuntime([metadata("first"), metadata("second")]);
+  runtime.conflictsRemaining.set("first", 1);
+  const { results, delays } = await retryResults(runtime, 2);
+
+  assertEquals(delays, [1500]);
+  assertEquals(runtime.discoveredTargets, [undefined, "first"]);
+  assertEquals(runtime.applied.map((plan) => plan.repository), [
+    "second",
+    "first",
+  ]);
+  assertEquals(
+    results.map((item) => [
+      item.repository,
+      item.status,
+      item.errorCode,
+      item.attempts,
+    ]),
+    [
+      ["second", "applied", undefined, undefined],
+      ["first", "applied", undefined, 2],
+    ],
+  );
+});
+
+Deno.test("conflict retries report the last conflict after the final attempt", async () => {
+  const runtime = new FakeRuntime([metadata("first"), metadata("second")]);
+  runtime.conflictsRemaining.set("first", 10);
+  const { results, delays } = await retryResults(runtime, 2);
+
+  assertEquals(delays, [1500, 1500]);
+  assertEquals(runtime.discoveredTargets, [undefined, "first", "first"]);
+  assertEquals(runtime.applied.map((plan) => plan.repository), ["second"]);
+  assertEquals(
+    results.map((item) => [
+      item.repository,
+      item.status,
+      item.errorCode,
+      item.retryable,
+      item.attempts,
+    ]),
+    [
+      ["second", "applied", undefined, undefined, undefined],
+      ["first", "failed", "state_changed", true, 3],
+    ],
+  );
+  assertEquals(results[1].changed, ["settings.hasIssues"]);
+});
+
+Deno.test("conflict retries never run after a mutation failure", async () => {
+  const runtime = new FakeRuntime([
+    metadata("first"),
+    metadata("second"),
+    metadata("third"),
+  ]);
+  runtime.conflictsRemaining.set("first", 1);
+  runtime.failOnApply.add("second");
+  const { results, delays } = await retryResults(runtime, 3);
+
+  assertEquals(delays, []);
+  assertEquals(runtime.discoveredTargets, [undefined]);
+  assertEquals(runtime.applied.map((plan) => plan.repository), ["second"]);
+  assertEquals(
+    results.map((item) => [
+      item.repository,
+      item.status,
+      item.errorCode,
+      item.attempts,
+    ]),
+    [
+      ["second", "failed", undefined, undefined],
+      ["first", "failed", "state_changed", undefined],
+    ],
+  );
+});
+
+Deno.test("conflict retries stop when a retried repository fails during mutation", async () => {
+  const runtime = new FakeRuntime([
+    metadata("first"),
+    metadata("second"),
+    metadata("third"),
+  ]);
+  runtime.conflictsRemaining.set("first", 1);
+  runtime.conflictsRemaining.set("third", 1);
+  runtime.failOnApply.add("first");
+  const { results, delays } = await retryResults(runtime, 3);
+
+  assertEquals(delays, [1500]);
+  assertEquals(runtime.discoveredTargets, [undefined, "first"]);
+  assertEquals(
+    results.map((item) => [item.repository, item.status, item.attempts]),
+    [
+      ["second", "applied", undefined],
+      ["first", "failed", 2],
+      ["third", "failed", undefined],
+    ],
+  );
+  assertEquals(results[2].errorCode, "state_changed");
+});
+
+Deno.test("CLI retries conflicts, records attempts and exits 0 once they succeed", async () => {
+  const root = await configurationDirectory(undefined, ["first", "second"]);
+  try {
+    const runtime = new FakeRuntime([metadata("first"), metadata("second")]);
+    runtime.conflictsRemaining.set("first", 1);
+    const output: string[] = [];
+    const events = root + "/events.ndjson";
+    const code = await main(
+      [
+        "apply",
+        "--path",
+        root,
+        "--format",
+        "json",
+        "--retry-conflicts",
+        "1",
+        "--retry-delay",
+        "0ms",
+        "--events-output",
+        events,
+      ],
+      {
+        runtime,
+        write: (value) => output.push(value),
+        writeError: () => {},
+      },
+    );
+
+    assertEquals(code, 0);
+    const report = JSON.parse(output.join("\n"));
+    assertEquals(
+      report.repositories.map((item: RepositoryReport) => [
+        item.repository,
+        item.attempts,
+      ]),
+      [["second", undefined], ["first", 2]],
+    );
+    assertEquals(report.inspection.resources.length, 2);
+    const applied = (await Deno.readTextFile(events)).trim().split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((event) => event.type === "resource.applied");
+    assertEquals(
+      applied.map((event) => [event.subject.id, event.data.attempts]),
+      [["second", undefined], ["first", 2]],
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+for (
+  const invalid of [
+    {
+      args: ["--retry-conflicts", "1", "--plan", "plan.json"],
+      message: "Cannot combine --retry-conflicts with --plan",
+    },
+    {
+      args: ["--retry-delay", "5s"],
+      message: "--retry-delay requires --retry-conflicts",
+    },
+    {
+      args: ["--retry-conflicts", "1", "--retry-delay", "soon"],
+      message: "--retry-delay must be a duration",
+    },
+    {
+      args: ["--retry-conflicts", "1", "--retry-delay", "61m"],
+      message: "--retry-delay must not exceed 60m",
+    },
+    {
+      args: ["--retry-conflicts", "11"],
+      message: "--retry-conflicts must be an integer from 0 to 10",
+    },
+  ]
+) {
+  Deno.test(
+    "CLI rejects invalid conflict retry options: " + invalid.message,
+    async () => {
+      const root = await configurationDirectory();
+      try {
+        const runtime = new FakeRuntime([metadata("sample")]);
+        const errors: string[] = [];
+        const code = await main(
+          ["apply", "--path", root, ...invalid.args],
+          {
+            runtime,
+            write: () => {},
+            writeError: (value) => errors.push(value),
+          },
+        );
+
+        assertEquals(code, 1);
+        assertStringIncludes(errors.join("\n"), invalid.message);
+        assertEquals(runtime.discoveredTargets, []);
       } finally {
         await Deno.remove(root, { recursive: true });
       }

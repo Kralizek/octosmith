@@ -377,6 +377,16 @@ export interface ApplyOptions {
   ) => void | Promise<void>;
   /** Continue with later repositories after a pre-mutation recheck conflict. */
   readonly continueOnConflict?: boolean;
+  /**
+   * Re-plan and re-apply repositories that fail with a retryable recheck
+   * conflict, up to this many extra attempts (apply mode only). Implies
+   * {@link ApplyOptions.continueOnConflict} for the first pass.
+   */
+  readonly retryConflicts?: number;
+  /** Delay before each retry pass, in milliseconds (default `0`). */
+  readonly retryDelayMs?: number;
+  /** Wait implementation for retry delays; defaults to a timer. */
+  readonly sleep?: (milliseconds: number) => Promise<void>;
 }
 
 /** Plan or apply configuration for the targeted resource set. */
@@ -393,11 +403,136 @@ export async function apply(
       "Cannot combine a template filter with a repository target",
     );
   }
+  const retries = options.retryConflicts ?? 0;
+  if (!Number.isInteger(retries) || retries < 0) {
+    throw new Error("Conflict retry count must be a non-negative integer");
+  }
   const template = options.template === undefined
     ? undefined
     : resolveTemplateIdentity(loaded, options.template);
 
-  const discovery = await runtime.discover(loaded, options.resource);
+  if (options.mode === "plan" || retries === 0) {
+    await applyPass(runtime, loaded, options, template, options.resource);
+    return;
+  }
+
+  await applyWithConflictRetries(runtime, loaded, options, template, retries);
+}
+
+type RepositoryReport = import("@octosmith/octosmith").RepositoryReport;
+
+function isRetryableConflict(report: RepositoryReport): boolean {
+  return report.status === "failed" && report.errorCode !== undefined &&
+    report.retryable === true;
+}
+
+function isFailure(report: RepositoryReport): boolean {
+  return report.status === "failed" || report.status === "partially-applied";
+}
+
+/**
+ * Apply once, then re-plan only repositories that failed with a retryable
+ * recheck conflict. Each such repository is reported once, with its final
+ * outcome and attempt count. Retrying stops as soon as any repository fails
+ * for another reason, so the run never continues past a mutation failure.
+ */
+async function applyWithConflictRetries(
+  runtime: ApplyRuntime,
+  loaded: LoadedConfiguration,
+  options: ApplyOptions,
+  template: string | undefined,
+  retries: number,
+): Promise<void> {
+  const sleep = options.sleep ??
+    ((milliseconds: number) =>
+      new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
+  let stopped = false;
+  const settle = async (report: RepositoryReport, attempts: number) => {
+    if (isFailure(report) && !isRetryableConflict(report)) {
+      stopped = true;
+    }
+    await options.onRepositoryApplied(
+      attempts > 1 ? { ...report, attempts } : report,
+    );
+  };
+
+  let held: { report: RepositoryReport; attempts: number }[] = [];
+  await applyPass(
+    runtime,
+    loaded,
+    {
+      ...options,
+      continueOnConflict: true,
+      onRepositoryApplied: async (report) => {
+        if (isRetryableConflict(report)) {
+          held.push({ report, attempts: 1 });
+        } else {
+          await settle(report, 1);
+        }
+      },
+    },
+    template,
+    options.resource,
+  );
+
+  for (
+    let attempt = 2;
+    attempt <= retries + 1 && held.length > 0 && !stopped;
+    attempt++
+  ) {
+    await sleep(options.retryDelayMs ?? 0);
+    const pending = held;
+    held = [];
+
+    for (const conflict of pending) {
+      if (stopped) {
+        held.push(conflict);
+        continue;
+      }
+
+      const produced: RepositoryReport[] = [];
+      await applyPass(
+        runtime,
+        loaded,
+        {
+          ...options,
+          continueOnConflict: true,
+          onResourceInspected: undefined,
+          onRepositoryApplied: (report) => {
+            produced.push(report);
+          },
+        },
+        template,
+        conflict.report.repository,
+      );
+      const report = produced.find((item) =>
+        item.repository === conflict.report.repository
+      );
+
+      if (report === undefined) {
+        // The repository left the target set; keep its last outcome.
+        await settle(conflict.report, conflict.attempts);
+      } else if (isRetryableConflict(report) && attempt <= retries) {
+        held.push({ report, attempts: attempt });
+      } else {
+        await settle(report, attempt);
+      }
+    }
+  }
+
+  for (const conflict of held) {
+    await settle(conflict.report, conflict.attempts);
+  }
+}
+
+async function applyPass(
+  runtime: ApplyRuntime,
+  loaded: LoadedConfiguration,
+  options: ApplyOptions,
+  template: string | undefined,
+  target: string | undefined,
+): Promise<void> {
+  const discovery = await runtime.discover(loaded, target);
   const repositories = template === undefined
     ? discovery.repositories
     : discovery.repositories.filter((repository) => {

@@ -230,6 +230,35 @@ error still stops the run. Failures after the recheck are never marked
 non-zero if any repository failed: `3` when every failure is a retryable
 conflict, otherwise `1`. The flag also applies to `apply --plan`.
 
+### Conflict retries
+
+Use `--retry-conflicts <count>` to retry repositories that fail with a retryable
+conflict, without rerunning the whole apply:
+
+```sh
+GITHUB_TOKEN=... octosmith apply --path ./configuration --retry-conflicts 2 --retry-delay 30s
+```
+
+After the first pass, Octosmith waits `--retry-delay` (default `30s`; accepts
+`ms`, `s` or `m`, up to `60m`), then re-reads, re-plans and applies **only** the
+repositories that conflicted, repeating up to `<count>` times (at most `10`).
+Other repositories are not read again. The first pass implies
+`--continue-on-conflict`, so the remaining repositories are still applied.
+
+- Each retried repository is reported once, after its final attempt, with an
+  `attempts` count in the JSON report and `resource.applied` event, and
+  `… — applied after 2 attempts` in text output. Retried repositories are
+  reported after the first pass, so they appear last.
+- A repository that still conflicts after the last attempt is reported with its
+  last conflict, and the command exits `3` if nothing else failed.
+- Retries never start, and stop immediately, once any repository fails for
+  another reason (for example a failed operation or a partially applied
+  repository); held conflicts are then reported as they are.
+- Retries apply to fresh `apply` only: `--retry-conflicts` cannot be combined
+  with `--plan`, because a saved plan cannot be re-planned.
+- A repository that no longer belongs to the target set when it is retried keeps
+  its last reported conflict.
+
 ## Secret opt-in
 
 Both `plan` and fresh `apply` accept an optional boolean:
