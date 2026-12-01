@@ -84,3 +84,8 @@ for (const scenario of scenarios) {
     await runtime.runCreation(scenario);
   });
 }
+
+Deno.test("lifecycle: agents secrets and variables", async () => {
+  const runtime = E2ERuntime.fromEnvironment();
+  await runtime.runAgentsLifecycle();
+});
