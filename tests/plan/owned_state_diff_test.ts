@@ -82,3 +82,44 @@ Deno.test("owned-state diff reports added and removed top-level keys", () => {
     ["bootstrapFile", "replay"],
   );
 });
+
+Deno.test("owned-state diff does not collapse duplicate member identities", () => {
+  assertEquals(
+    diffOwnedCurrentState(
+      { rules: [{ type: "x", value: 1 }, { type: "x", value: 2 }] },
+      { rules: [{ type: "x", value: 3 }, { type: "x", value: 2 }] },
+    ),
+    ["rules"],
+  );
+  assertEquals(
+    diffOwnedCurrentState(
+      { rules: [{ type: "x", value: 1 }] },
+      { rules: [{ type: "x", value: 1 }, { type: "x", value: 2 }] },
+    ),
+    ["rules"],
+  );
+});
+
+Deno.test("owned-state diff reports reordered arrays", () => {
+  assertEquals(
+    diffOwnedCurrentState(
+      { rules: [{ type: "a", value: 1 }, { type: "b", value: 2 }] },
+      { rules: [{ type: "b", value: 2 }, { type: "a", value: 1 }] },
+    ),
+    ["rules"],
+  );
+  assertEquals(
+    diffOwnedCurrentState(
+      { settings: { topics: ["a", "b"] } },
+      { settings: { topics: ["b", "a"] } },
+    ),
+    ["settings.topics"],
+  );
+  assertEquals(
+    diffOwnedCurrentState([{ name: "a" }, { name: "b" }] as never, [
+      { name: "b" },
+      { name: "a" },
+    ] as never),
+    ["(state)"],
+  );
+});

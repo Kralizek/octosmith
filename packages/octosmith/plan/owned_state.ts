@@ -278,9 +278,11 @@ export function projectOwnedCurrentState(
  * Paths name object keys and collection members only, never values, so they
  * are safe to report even when the projection holds variable values or file
  * contents. Collection members are identified by their `name`, `path`, `team`
- * or `type` (for example `rulesets[protect-default-branch].enforcement`); other
- * arrays are reported as a whole. Added or removed members are reported at the
- * member path.
+ * or `type` when that key is a string unique within each array (for example
+ * `rulesets[protect-default-branch].enforcement`); other arrays are reported
+ * as a whole. Added or removed members are reported at the member path, and an
+ * array whose members are equal but reordered is reported at the array path.
+ * Two projections that differ always produce at least one path.
  */
 export function diffOwnedCurrentState(
   before: OwnedCurrentState,
@@ -319,8 +321,9 @@ function collectDifferences(
   }
 
   if (Array.isArray(before) && Array.isArray(after)) {
-    const identity = memberIdentity([...before, ...after]);
+    const identity = memberIdentity(before, after);
     if (identity !== undefined) {
+      const reported = changed.length;
       const byIdentity = (items: readonly unknown[]) =>
         new Map(
           items.map((item) => [
@@ -342,6 +345,10 @@ function collectDifferences(
           changed,
         );
       }
+      if (changed.length === reported) {
+        // Same members in a different order: order is part of the state.
+        changed.push(path === "" ? "(state)" : path);
+      }
       return;
     }
   }
@@ -350,16 +357,30 @@ function collectDifferences(
 }
 
 function memberIdentity(
-  items: readonly unknown[],
+  before: readonly unknown[],
+  after: readonly unknown[],
 ): (typeof memberIdentities)[number] | undefined {
-  if (items.length === 0 || !items.every(isRecord)) {
+  if (
+    before.length + after.length === 0 || !before.every(isRecord) ||
+    !after.every(isRecord)
+  ) {
     return undefined;
   }
 
-  return memberIdentities.find((identity) => {
+  // An identity must be a unique string within each array, otherwise keying by
+  // it would collapse distinct members and hide their differences.
+  const uniqueStrings = (
+    items: readonly Record<string, unknown>[],
+    identity: string,
+  ) => {
     const values = items.map((item) => item[identity]);
-    return values.every((value) => typeof value === "string");
-  });
+    return values.every((value) => typeof value === "string") &&
+      new Set(values).size === values.length;
+  };
+
+  return memberIdentities.find((identity) =>
+    uniqueStrings(before, identity) && uniqueStrings(after, identity)
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

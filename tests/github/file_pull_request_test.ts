@@ -2048,6 +2048,10 @@ Deno.test("CLI fresh apply still treats a default-branch switch as a conflict", 
     );
     assertEquals(repository.errorCode, "state_changed");
     assert(
+      (changedPaths(applied.report) ?? []).includes("filesBranch"),
+      String(changedPaths(applied.report)),
+    );
+    assert(
       client.requests.slice(before).every((request) =>
         request.method === "GET"
       ),
