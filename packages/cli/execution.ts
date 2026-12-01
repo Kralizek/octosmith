@@ -12,12 +12,16 @@ import {
 /** Options for the pre-mutation recheck of one prepared resource. */
 export interface RecheckOptions {
   /**
-   * Accept a pull-request target that advanced only through commits outside
-   * managed paths, and rebase the prepared managed-file snapshot onto the
-   * verified target. Fresh apply enables this; persisted plans keep their
-   * exact target snapshot.
+   * Where the executed plan came from.
+   *
+   * - `fresh`: planned from live state by this invocation. A pull-request
+   *   target that advanced only through commits outside managed paths is
+   *   accepted, and the prepared managed-file snapshot is rebased onto the
+   *   verified target.
+   * - `persisted` (default): replayed from a saved plan, which keeps its exact
+   *   target snapshot.
    */
-  readonly rebaseManagedFiles?: boolean;
+  readonly planSource?: "fresh" | "persisted";
 }
 
 /** Options for executing already-built resource plans. */
@@ -53,9 +57,7 @@ export async function executeExecutableResources(
 
   for (const resource of resources) {
     try {
-      await runtime.recheck(resource, {
-        rebaseManagedFiles: options.rebaseManagedFiles,
-      });
+      await runtime.recheck(resource, { planSource: options.planSource });
 
       const applied = await runtime.apply(resource, onPullRequest);
       await onRepositoryApplied(

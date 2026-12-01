@@ -287,7 +287,7 @@ export function createGitHubRuntime(
       // not on the target commit itself. Compare managed blobs instead of the
       // commit, then move the prepared snapshot to the verified commit so
       // delivery validates against the same target this recheck observed.
-      const rebase = recheckOptions.rebaseManagedFiles === true &&
+      const rebase = recheckOptions.planSource === "fresh" &&
         fileChanges?.mode === "pull_request" &&
         resource.plan.managedFiles?.baseSha !== undefined &&
         resource.current.filesBaseSha !== undefined &&
@@ -533,7 +533,7 @@ export async function apply(
     prepared,
     options.onRepositoryApplied,
     options.onPullRequest,
-    { rebaseManagedFiles: true },
+    { planSource: "fresh" },
   );
 }
 
