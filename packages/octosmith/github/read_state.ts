@@ -26,6 +26,16 @@ export async function readCurrentState(
   if (desired.labels !== undefined && source.getLabels === undefined) {
     throw new Error("Repository state source does not support labels");
   }
+  if (
+    (desired.agents?.secrets !== undefined &&
+      source.getAgentsSecrets === undefined) ||
+    (desired.agents?.variables !== undefined &&
+      source.getAgentsVariables === undefined)
+  ) {
+    throw new Error(
+      "Repository state source does not support Agents secrets and variables",
+    );
+  }
   const strict = desired.collections === "strict";
   const githubOnly = options.scope === "github-only";
   const scopedSettings = githubOnly
@@ -49,6 +59,8 @@ export async function readCurrentState(
     actionsSecrets,
     actionsVariables,
     dependabotSecrets,
+    agentsSecrets,
+    agentsVariables,
     teams,
     labels,
     rulesets,
@@ -73,6 +85,20 @@ export async function readCurrentState(
       : Promise.resolve([]),
     desired.dependabot?.secrets !== undefined
       ? source.getDependabotSecrets(repository)
+      : Promise.resolve([]),
+    desired.agents?.secrets !== undefined
+      ? readAgents(
+        repository,
+        "secrets",
+        () => source.getAgentsSecrets!(repository),
+      )
+      : Promise.resolve([]),
+    desired.agents?.variables !== undefined
+      ? readAgents(
+        repository,
+        "variables",
+        () => source.getAgentsVariables!(repository),
+      )
       : Promise.resolve([]),
     desired.teams !== undefined
       ? source.getTeams(repository)
@@ -210,6 +236,26 @@ export async function readCurrentState(
           desired.dependabot?.secrets?.some((secret) => secret.name === name)
         ),
     },
+    ...(desired.agents !== undefined && {
+      agents: {
+        secrets: desired.agents.secrets === undefined
+          ? []
+          : strict
+          ? agentsSecrets
+          : agentsSecrets.filter((name) =>
+            desired.agents?.secrets?.some((secret) => secret.name === name)
+          ),
+        variables: desired.agents.variables === undefined
+          ? []
+          : strict
+          ? agentsVariables
+          : filterNamed(
+            agentsVariables,
+            desired.agents.variables.map((item) => item.name),
+            "name",
+          ),
+      },
+    }),
     ...(desired.labels !== undefined && {
       labels: strict
         ? labels
@@ -244,6 +290,37 @@ export async function readCurrentState(
     ...(filesBaseSha !== undefined && { filesBaseSha }),
     files,
   };
+}
+
+/**
+ * Read an Agents collection, turning GitHub's "not found" and "forbidden"
+ * answers into an error that names the setting rather than a bare HTTP failure.
+ */
+async function readAgents<T>(
+  repository: string,
+  kind: "secrets" | "variables",
+  read: () => Promise<readonly T[]>,
+): Promise<readonly T[]> {
+  try {
+    return await read();
+  } catch (error) {
+    if (
+      !(error instanceof GitHubRequestError) ||
+      (error.status !== 403 && error.status !== 404)
+    ) {
+      throw error;
+    }
+    const permission = kind === "secrets" ? "Agent secrets" : "Agent variables";
+    throw new Error(
+      "Agents " + kind + " are not available for repository " + repository +
+        " (GitHub returned " + error.status +
+        (error.details?.message ? ": " + error.details.message : "") +
+        "). Check that Copilot cloud agent is available to the repository's " +
+        "plan and organization, and that the token has the " + permission +
+        " repository permission.",
+      { cause: error },
+    );
+  }
 }
 
 function filterSparseEnvironments(

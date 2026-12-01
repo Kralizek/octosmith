@@ -587,3 +587,114 @@ Deno.test("aggregation retains strongest access for a scoped permission", () => 
     ],
   );
 });
+
+async function agentsConfiguration(mode: "explicit" | "strict") {
+  const root = await configuration(mode);
+  await Deno.writeTextFile(
+    root + "/templates/agents.yml",
+    `version: 1
+kind: repository
+match:
+  include:
+    names: [agents]
+repository:
+  agents:
+    secrets: [FEED_CLIENT_ID]
+    variables:
+      - name: FEED_URI_PREFIX
+        value: https://feed
+`,
+  );
+  await Deno.writeTextFile(
+    root + "/templates/agents-empty.yml",
+    `version: 1
+kind: repository
+match:
+  include:
+    names: [agents-empty]
+repository:
+  agents:
+    secrets: []
+    variables: []
+`,
+  );
+  return root;
+}
+
+Deno.test("Agents values require the Agent secrets and Agent variables permissions", async () => {
+  const root = await agentsConfiguration("explicit");
+  try {
+    const requirements = requiredPermissionsForConfiguration(
+      await loadConfigurationDirectory(root),
+      "agents",
+    );
+    assertEquals(
+      requirements.filter(({ permission }) => permission.startsWith("agent_")),
+      [
+        { scope: "repository", permission: "agent_secrets", access: "write" },
+        {
+          scope: "repository",
+          permission: "agent_variables",
+          access: "write",
+        },
+      ],
+    );
+
+    const output: string[] = [];
+    assertEquals(
+      await main(["template", "permissions", "agents", "--path", root], {
+        write: (text) => output.push(text),
+      }),
+      0,
+    );
+    assertStringIncludes(
+      output.join("\n"),
+      "Agent secrets (agent_secrets): write",
+    );
+    assertStringIncludes(
+      output.join("\n"),
+      "Agent variables (agent_variables): write",
+    );
+
+    const errors: string[] = [];
+    assertEquals(
+      await main(
+        [
+          "template",
+          "permissions",
+          "agents",
+          "--path",
+          root,
+          "--format",
+          "github-output",
+        ],
+        { write: () => {}, writeError: (text) => errors.push(text) },
+      ),
+      1,
+    );
+    assertStringIncludes(errors.join("\n"), "permission is not supported");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("only strict empty Agents collections require removal permissions", async () => {
+  const explicit = await agentsConfiguration("explicit");
+  const strict = await agentsConfiguration("strict");
+  try {
+    const agentPermissions = async (root: string) =>
+      requiredPermissionsForConfiguration(
+        await loadConfigurationDirectory(root),
+        "agents-empty",
+      ).filter(({ permission }) => permission.startsWith("agent_"));
+
+    assertEquals(await agentPermissions(explicit), []);
+    assertEquals(await agentPermissions(strict), [
+      { scope: "repository", permission: "agent_secrets", access: "write" },
+      { scope: "repository", permission: "agent_variables", access: "write" },
+    ]);
+  } finally {
+    await Deno.remove(explicit, { recursive: true });
+    await Deno.remove(strict, { recursive: true });
+  }
+});

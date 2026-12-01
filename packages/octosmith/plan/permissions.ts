@@ -10,6 +10,8 @@ export type RepositoryGitHubPermission =
   | "contents"
   | "repository_custom_properties"
   | "dependabot_secrets"
+  | "agent_secrets"
+  | "agent_variables"
   | "environments"
   | "issues"
   | "metadata"
@@ -67,6 +69,14 @@ const repositoryPermissionDescriptors = {
   dependabot_secrets: {
     apiName: "dependabot_secrets",
     displayName: "Dependabot secrets",
+  },
+  agent_secrets: {
+    apiName: "agent_secrets",
+    displayName: "Agent secrets",
+  },
+  agent_variables: {
+    apiName: "agent_variables",
+    displayName: "Agent variables",
   },
   environments: { apiName: "environments", displayName: "Environments" },
   issues: { apiName: "issues", displayName: "Issues" },
@@ -159,6 +169,18 @@ const operationPermissions = {
   ],
   "remove-dependabot-secret": [
     repository("dependabot_secrets", "write"),
+  ],
+  "set-agents-variable": [
+    repository("agent_variables", "write"),
+  ],
+  "remove-agents-variable": [
+    repository("agent_variables", "write"),
+  ],
+  "set-agents-secret": [
+    repository("agent_secrets", "write"),
+  ],
+  "remove-agents-secret": [
+    repository("agent_secrets", "write"),
   ],
   "create-ruleset": [
     repository("administration", "write"),

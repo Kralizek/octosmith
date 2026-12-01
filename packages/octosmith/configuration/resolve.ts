@@ -221,6 +221,22 @@ export async function resolveDesiredState(
         }),
       },
     }),
+    ...(template.repository.agents && {
+      agents: {
+        ...(includeSecrets &&
+          template.repository.agents.secrets !== undefined && {
+          secrets: template.repository.agents.secrets.map(normalizeSecret),
+        }),
+        ...(template.repository.agents.variables !== undefined && {
+          variables: normalizeVariables(
+            template.repository.agents.variables,
+            values,
+            skippedVariables,
+            "Agents variable",
+          ),
+        }),
+      },
+    }),
     ...(template.repository.rulesets && {
       rulesets: template.repository.rulesets.map(normalizeRuleset),
     }),

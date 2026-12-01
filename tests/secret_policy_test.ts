@@ -31,6 +31,7 @@ function policyCurrent(): CurrentState {
   return currentState({
     actions: { secrets: ["OLD_ACTIONS"], variables: [] },
     dependabot: { secrets: ["OLD_DEPENDABOT"] },
+    agents: { secrets: ["OLD_AGENTS"], variables: [] },
     environments: [
       { name: "production", secrets: ["OLD_ENV"], variables: [] },
       { name: "legacy", secrets: ["KEEP"], variables: [] },
@@ -110,6 +111,10 @@ async function policyDirectory(
           variables: [{ name: "REGION", value: "east" }],
         },
         dependabot: { secrets: ["DEPENDABOT_TOKEN"] },
+        agents: {
+          secrets: [{ from: "AGENTS_SOURCE", to: "FEED_CLIENT_ID" }],
+          variables: [{ name: "FEED_URI_PREFIX", value: "https://feed" }],
+        },
         environments: [{
           name: "production",
           secrets: ["ENV_TOKEN"],
@@ -160,6 +165,14 @@ for (const mode of [undefined, "automatic", "manual"] as const) {
               included ? 1 : 0,
             );
             assertEquals(
+              desired.agents?.secrets?.length ?? 0,
+              included ? 1 : 0,
+            );
+            // Agents variables are not secrets, so the policy never drops them.
+            assertEquals(desired.agents?.variables, [
+              { name: "FEED_URI_PREFIX", value: "https://feed" },
+            ]);
+            assertEquals(
               desired.environments?.[0].secrets?.length ?? 0,
               included ? 1 : 0,
             );
@@ -167,7 +180,7 @@ for (const mode of [undefined, "automatic", "manual"] as const) {
               desired.environments?.[1].secrets?.length ?? 0,
               included ? 1 : 0,
             );
-            assertEquals(observed.sources.length, included ? 4 : 0);
+            assertEquals(observed.sources.length, included ? 5 : 0);
             const operations = buildPlan(policyCurrent(), desired).operations;
             assertEquals(
               operations.some((operation) =>
@@ -180,6 +193,24 @@ for (const mode of [undefined, "automatic", "manual"] as const) {
                 operation.type === "set-dependabot-secret"
               ),
               included,
+            );
+            assertEquals(
+              operations.some((operation) =>
+                operation.type === "set-agents-secret"
+              ),
+              included,
+            );
+            assertEquals(
+              operations.some((operation) =>
+                operation.type === "remove-agents-secret"
+              ),
+              included && collections === "strict",
+            );
+            assertEquals(
+              operations.some((operation) =>
+                operation.type === "set-agents-variable"
+              ),
+              true,
             );
             assertEquals(
               operations.some((operation) =>
@@ -300,6 +331,7 @@ for (const mode of ["automatic", "manual"]) {
                 "Secrets excluded (manual mode)",
               );
               assertEquals(output.join("\n").includes("ACTIONS_SOURCE"), false);
+              assertEquals(output.join("\n").includes("AGENTS_SOURCE"), false);
               assertEquals(
                 output.join("\n").includes("skipped runtime bindings"),
                 true,
@@ -308,7 +340,7 @@ for (const mode of ["automatic", "manual"]) {
             if (included && skip && command === "apply") {
               assertEquals(
                 observed.executed[0].skippedRuntimeReferences?.length,
-                4,
+                5,
               );
             }
           } finally {
@@ -366,7 +398,7 @@ for (const originalMode of ["automatic", "manual"] as const) {
         );
         assertEquals(
           replay.sources.length,
-          originalMode === "automatic" ? 4 : 0,
+          originalMode === "automatic" ? 5 : 0,
         );
         assertEquals(output.join("\n").includes(secretValue), false);
         const failures = policyRuntime();
@@ -414,6 +446,7 @@ Deno.test("manual saved plans ignore secret drift but retain state and execution
       ...original,
       actions: { ...original.actions, secrets: ["CHANGED_ACTIONS"] },
       dependabot: { secrets: ["CHANGED_DEPENDABOT"] },
+      agents: { secrets: ["CHANGED_AGENTS"], variables: [] },
       environments: original.environments.map((environment) => ({
         ...environment,
         secrets: environment.secrets.length > 0 ? ["CHANGED_ENV"] : [],
@@ -534,7 +567,7 @@ Deno.test("manual plans explicitly including secrets retain runtime requirements
       0,
     );
     assertEquals(observed.executed.length, 1);
-    assertEquals(observed.sources.length, 4);
+    assertEquals(observed.sources.length, 5);
   } finally {
     await Deno.remove(root, { recursive: true });
   }

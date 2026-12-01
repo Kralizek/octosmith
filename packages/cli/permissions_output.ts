@@ -39,6 +39,9 @@ const repositoryPermissionInputNames = {
   actions_variables: null,
   repository_custom_properties: "repository-custom-properties",
   dependabot_secrets: "dependabot-secrets",
+  // GitHub has not published permission-* input names for these yet.
+  agent_secrets: null,
+  agent_variables: null,
   environments: "environments",
   issues: "issues",
   metadata: "metadata",
@@ -63,8 +66,8 @@ function getPermissionInputName(
       const inputName = repositoryPermissionInputNames[requirement.permission];
       if (inputName === null) {
         throw new Error(
-          "The actions_variables permission is not supported by " +
-            "actions/create-github-app-token and cannot be rendered as " +
+          "The " + requirement.permission + " permission is not supported " +
+            "by actions/create-github-app-token and cannot be rendered as " +
             "github-output.",
         );
       }

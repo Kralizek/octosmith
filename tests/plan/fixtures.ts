@@ -45,10 +45,11 @@ export function currentRepositorySettings(
 }
 
 type CurrentStateOverrides =
-  & Omit<Partial<CurrentState>, "actions" | "dependabot">
+  & Omit<Partial<CurrentState>, "actions" | "dependabot" | "agents">
   & {
     readonly actions?: Partial<CurrentState["actions"]>;
     readonly dependabot?: Partial<CurrentState["dependabot"]>;
+    readonly agents?: Partial<NonNullable<CurrentState["agents"]>>;
   };
 
 export function currentState(
@@ -71,6 +72,8 @@ export function currentState(
     ...overrides.dependabot,
   };
 
+  const { agents, ...rest } = overrides;
+
   return {
     repository: "sample",
     settings: currentRepositorySettings(),
@@ -79,8 +82,11 @@ export function currentState(
     rulesets: [],
     environments: [],
     files: [],
-    ...overrides,
+    ...rest,
     actions,
     dependabot,
+    ...(agents !== undefined && {
+      agents: { secrets: [], variables: [], ...agents },
+    }),
   };
 }

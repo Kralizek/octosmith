@@ -62,16 +62,17 @@ enabled.
 When planning or applying configuration directly without orchestration-provided
 values, pass `--skip-missing-values` to exclude unavailable values and receive a
 warning instead of failing. This covers Actions variables and secrets,
-Dependabot secrets, and environment variables and secrets. Skipped values are
-never written or deleted, even with strict collection management. Available
-values, including explicitly empty values, are still reconciled normally.
-Configuration errors and unrelated runtime-provider failures still fail.
+Dependabot secrets, Agents variables and secrets, and environment variables and
+secrets. Skipped values are never written or deleted, even with strict
+collection management. Available values, including explicitly empty values, are
+still reconciled normally. Configuration errors and unrelated runtime-provider
+failures still fail.
 
 For routine runs without secret reconciliation, set
 `repositories.settings.secrets: manual` in the root configuration. Actions,
-Dependabot, and environment secrets are preserved without requiring their
-runtime sources, even in strict mode; variables still reconcile. Include secrets
-explicitly when rotating them:
+Dependabot, Agents, and environment secrets are preserved without requiring
+their runtime sources, even in strict mode; variables still reconcile. Include
+secrets explicitly when rotating them:
 
 ```sh
 octosmith plan --path ./github-config --include-secrets

@@ -274,8 +274,9 @@ repository:
 
 ### Runtime `variables` and `secrets`
 
-The same binding shapes apply to `actions.variables`, environment variables,
-`actions.secrets`, `dependabot.secrets`, and environment secrets.
+The same binding shapes apply to `actions.variables`, `agents.variables`,
+environment variables, `actions.secrets`, `dependabot.secrets`,
+`agents.secrets`, and environment secrets.
 
 A variable can be the name of an environment variable, a `from`/`to` rename, or
 a literal `name`/`value` pair. A secret can be a name or a `from`/`to` rename,
@@ -311,6 +312,44 @@ destination. Secret contents are never placed directly in the YAML file. Root
 secret policy and `--skip-missing-values` affect fresh operations; see
 [runtime values](configuration.md#runtime-values) and
 [secret reconciliation](configuration.md#secret-reconciliation).
+
+### `agents`
+
+Secrets and variables of GitHub's **Agents** type, the only configuration that
+[Copilot cloud agent and Copilot code review receive](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/configure-secrets-and-variables).
+Copilot does not read Actions, Codespaces, Dependabot, or environment secrets
+and variables, so values that steps such as `copilot-setup-steps.yml` need
+belong here. `secrets` and `variables` use the binding shapes above and follow
+the same secret policy, `--skip-missing-values`, and collection management as
+`actions`.
+
+```yaml
+repository:
+  agents:
+    secrets:
+      - FEED_CLIENT_ID
+      - from: SHARED_FEED_TENANT_ID
+        to: FEED_TENANT_ID
+    variables:
+      - FEED_URI_PREFIX
+      - name: REGION
+        value: eu-north-1
+```
+
+Secrets whose names start with `COPILOT_MCP_` are passed only to MCP servers.
+
+> **Migrating from a `copilot` environment.** Copilot used to read the `copilot`
+> Actions environment. GitHub migrated existing values once, but it does not
+> migrate values written to that environment later, so an `environments` entry
+> named `copilot` no longer reaches Copilot. Move its `secrets` and `variables`
+> to `repository.agents`.
+
+Planning reads the repository's Agents secrets and variables only when the
+template declares them. If GitHub refuses that read, for example because the
+plan or organization does not offer Agents settings or the token lacks the
+`Agent secrets` or `Agent variables` permission, the repository fails with an
+error naming the setting instead of a bare HTTP failure. Organization-level
+Agents secrets and variables are not managed.
 
 ### `rulesets`
 
@@ -478,10 +517,10 @@ The template's team entry replaces the inherited one.
 identity-aware merges:
 
 - `teams`, `rulesets`, `environments`: key by `name`.
-- `actions.secrets`, `dependabot.secrets`, `environments.*.secrets`: key by
-  destination secret name.
-- `actions.variables`, `environments.*.variables`: key by destination variable
-  name.
+- `actions.secrets`, `dependabot.secrets`, `agents.secrets`,
+  `environments.*.secrets`: key by destination secret name.
+- `actions.variables`, `agents.variables`, `environments.*.variables`: key by
+  destination variable name.
 - `rulesets.*.rules`: key by rule `type`.
 
 For these collections, inherited entries retain their order, later matching

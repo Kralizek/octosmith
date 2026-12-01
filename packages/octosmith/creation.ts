@@ -462,6 +462,10 @@ export async function createRepository(
                   return current.actions.secrets.includes(reference.target);
                 case "dependabot":
                   return current.dependabot.secrets.includes(reference.target);
+                case "agents":
+                  return (current.agents?.secrets ?? []).includes(
+                    reference.target,
+                  );
                 case "environment":
                   return current.environments.some((environment) =>
                     environment.name === reference.environment &&

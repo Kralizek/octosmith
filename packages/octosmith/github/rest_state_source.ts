@@ -263,6 +263,38 @@ export class GitHubRepositoryStateSource implements RepositoryStateSource {
     return secrets.map((secret) => secret.name);
   }
 
+  async getAgentsSecrets(
+    repository: string,
+  ): Promise<readonly SecretName[]> {
+    const secrets = await getAllWrappedPages<
+      { readonly name: string }
+    >(
+      this.client,
+      this.repo(repository) + "/agents/secrets",
+      "secrets",
+    );
+
+    return secrets.map((secret) => secret.name);
+  }
+
+  async getAgentsVariables(repository: string): Promise<readonly Variable[]> {
+    const variables = await getAllWrappedPages<
+      {
+        readonly name: string;
+        readonly value: string;
+      }
+    >(
+      this.client,
+      this.repo(repository) + "/agents/variables",
+      "variables",
+    );
+
+    return variables.map((variable) => ({
+      name: variable.name,
+      value: variable.value,
+    }));
+  }
+
   async getRulesets(repository: string): Promise<readonly CurrentRuleset[]> {
     const summaries = await getAllPages<
       {
@@ -470,8 +502,16 @@ async function getAllWrappedPages<T>(
     });
     const items = Reflect.get(response, field) as readonly T[];
     result.push(...items);
+    const total = Reflect.get(response, "total_count");
 
-    if (items.length < PAGE_SIZE) {
+    // Some endpoints cap per_page below PAGE_SIZE (variables allow 30), so a
+    // short page only ends the listing when no total says otherwise.
+    if (
+      items.length === 0 ||
+      (typeof total === "number"
+        ? result.length >= total
+        : items.length < PAGE_SIZE)
+    ) {
       return result;
     }
   }

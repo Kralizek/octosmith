@@ -11,7 +11,7 @@ export interface RuntimeReference {
   readonly kind: "variable" | "secret";
   readonly name: string;
   readonly target: string;
-  readonly scope: "actions" | "dependabot" | "environment";
+  readonly scope: "actions" | "dependabot" | "agents" | "environment";
   readonly environment?: string;
   readonly path: string;
 }
@@ -103,6 +103,18 @@ export function collectRuntimeReferences(
     template.repository.dependabot?.secrets,
     "repository.dependabot.secrets",
     "dependabot",
+  );
+  collectVariables(
+    references,
+    template.repository.agents?.variables,
+    "repository.agents.variables",
+    "agents",
+  );
+  collectSecrets(
+    references,
+    template.repository.agents?.secrets,
+    "repository.agents.secrets",
+    "agents",
   );
 
   for (
@@ -295,6 +307,23 @@ export function withoutSkippedRuntimeValues(
       (secret) => secret.name,
     ),
   };
+  const agents = desired.agents === undefined ? undefined : {
+    ...desired.agents,
+    secrets: filterSkippedItems(
+      desired.agents.secrets,
+      skipped,
+      "agents",
+      "secret",
+      (secret) => secret.name,
+    ),
+    variables: filterSkippedItems(
+      desired.agents.variables,
+      skipped,
+      "agents",
+      "variable",
+      (variable) => variable.name,
+    ),
+  };
   const environments = desired.environments?.map((environment) => ({
     ...environment,
     secrets: filterSkippedItems(
@@ -321,6 +350,7 @@ export function withoutSkippedRuntimeValues(
     ...desired,
     ...(actions !== undefined && { actions }),
     ...(dependabot !== undefined && { dependabot }),
+    ...(agents !== undefined && { agents }),
     ...(environments !== undefined && { environments }),
   };
 }
@@ -450,7 +480,7 @@ function collectVariables(
   target: RuntimeReference[],
   variables: readonly VariableConfiguration[] | undefined,
   path: string,
-  scope: "actions" | "environment",
+  scope: "actions" | "agents" | "environment",
   environment?: string,
 ): void {
   for (const [index, variable] of (variables ?? []).entries()) {
@@ -480,7 +510,7 @@ function collectSecrets(
   target: RuntimeReference[],
   secrets: readonly SecretConfiguration[] | undefined,
   path: string,
-  scope: "actions" | "dependabot" | "environment",
+  scope: RuntimeReference["scope"],
   environment?: string,
 ): void {
   for (const [index, secret] of (secrets ?? []).entries()) {

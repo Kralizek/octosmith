@@ -157,7 +157,7 @@ before using a powerful fallback baseline.
   mode implicitly deletes managed files: `ensure: absent` must be declared
   explicitly.
 - `secrets`: `automatic` (default) or `manual`. With `manual`, fresh plan/apply
-  excludes repository Actions, Dependabot, and environment secret
+  excludes repository Actions, Dependabot, Agents, and environment secret
   reconciliation. `--include-secrets` opts back in. Saved plans replay their
   stored operations rather than reinterpreting this setting.
 - `default_branch_drift`: `ignore` (default) or `enforce`. On existing

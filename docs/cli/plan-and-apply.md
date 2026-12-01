@@ -283,11 +283,12 @@ explicit `true` opts secrets in. Explicit `false` respects the configured mode;
 it does not force secrets off. Invalid explicit values such as `yes`, `1`, or
 `maybe` fail argument parsing.
 
-Manual exclusion covers Actions, Dependabot, and environment secrets, preserves
-remote secrets even under strict management, and requires no secret inputs.
-Variables and other resources continue reconciling. Text and JSON reports
-explain policy exclusion without enumerating secret names. The independent
-`--skip-missing-values` flag still governs missing participating inputs.
+Manual exclusion covers Actions, Dependabot, Agents, and environment secrets,
+preserves remote secrets even under strict management, and requires no secret
+inputs. Variables and other resources continue reconciling. Text and JSON
+reports explain policy exclusion without enumerating secret names. The
+independent `--skip-missing-values` flag still governs missing participating
+inputs.
 
 With `apply --plan`, all three flag forms are accepted but ignored. Saved
 operations and exclusions are authoritative, even after the configured mode

@@ -54,6 +54,12 @@ export interface RepositoryStateSource {
 
   getDependabotSecrets(repository: string): Promise<readonly SecretName[]>;
 
+  /** Read Agents secrets when managed; optional for older custom sources. */
+  getAgentsSecrets?(repository: string): Promise<readonly SecretName[]>;
+
+  /** Read Agents variables when managed; optional for older custom sources. */
+  getAgentsVariables?(repository: string): Promise<readonly Variable[]>;
+
   getRulesets(repository: string): Promise<readonly CurrentRuleset[]>;
 
   getEnvironments(repository: string): Promise<readonly Environment[]>;

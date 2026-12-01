@@ -412,12 +412,13 @@ repositories:
 ```
 
 Only `automatic` and `manual` are valid. Manual mode excludes all Actions
-repository secrets, Dependabot secrets, and environment secrets before runtime
-input resolution. It requires no secret sources and generates no secret writes
-or removals, even under strict collection management. Undeclared environments
-containing secrets are preserved too, because deleting them would delete their
-secrets. Other environment reconciliation, variables, and non-secret resources
-continue normally. Reports give one policy warning without listing secret names.
+repository secrets, Dependabot secrets, Agents secrets, and environment secrets
+before runtime input resolution. It requires no secret sources and generates no
+secret writes or removals, even under strict collection management. Undeclared
+environments containing secrets are preserved too, because deleting them would
+delete their secrets. Other environment reconciliation, variables, and
+non-secret resources continue normally. Reports give one policy warning without
+listing secret names.
 
 For fresh `plan` and `apply`, `--include-secrets` or `--include-secrets=true`
 opts secrets back in. `--include-secrets=false` is the same as omitting the

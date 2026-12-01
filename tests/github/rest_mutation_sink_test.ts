@@ -1288,6 +1288,156 @@ Deno.test("Dependabot secrets are sealed with GitHub's public key", async () => 
   assertEquals(sodium.to_string(decrypted), "super-secret");
 });
 
+Deno.test("Agents secrets are sealed with the Agents public key and removed by name", async () => {
+  await sodium.ready;
+  const keyPair = sodium.crypto_box_keypair();
+  const keyReads: string[] = [];
+  class KeyRecordingClient extends SecretClient {
+    override get<T>(path: string): Promise<T> {
+      keyReads.push(path);
+      return super.get(path);
+    }
+  }
+  const client = new KeyRecordingClient(
+    sodium.to_base64(keyPair.publicKey, sodium.base64_variants.ORIGINAL),
+  );
+  const sink = new GitHubRepositoryMutationSink({
+    client,
+    owner: "acme",
+    secretValue: (source) => source === "FEED_SOURCE" ? "super-secret" : "",
+  });
+
+  await sink.apply("sample", {
+    type: "set-agents-secret",
+    secret: { name: "FEED_CLIENT_ID", source: "FEED_SOURCE" },
+  });
+  await sink.apply("sample", {
+    type: "remove-agents-secret",
+    secret: "OLD SECRET",
+  });
+
+  assertEquals(
+    client.requests.map(({ method, path }) => method + " " + path),
+    [
+      "PUT /repos/acme/sample/agents/secrets/FEED_CLIENT_ID",
+      "DELETE /repos/acme/sample/agents/secrets/OLD%20SECRET",
+    ],
+  );
+  assertEquals(keyReads, ["/repos/acme/sample/agents/secrets/public-key"]);
+  const body = client.requests[0].body as {
+    encrypted_value: string;
+    key_id: string;
+  };
+  const decrypted = sodium.crypto_box_seal_open(
+    sodium.from_base64(body.encrypted_value, sodium.base64_variants.ORIGINAL),
+    keyPair.publicKey,
+    keyPair.privateKey,
+  );
+  assertEquals(body.key_id, "key-1");
+  assertEquals(sodium.to_string(decrypted), "super-secret");
+});
+
+Deno.test("Agents variables are created, updated and removed through the Agents endpoints", async () => {
+  const requests: RecordedRequest[] = [];
+  const client: GitHubClient = {
+    request<T>(
+      method: string,
+      path: string,
+      options: import("@octosmith/octosmith").GitHubRequestOptions = {},
+    ): Promise<T> {
+      requests.push({ method, path, body: options.body });
+      if (method === "GET") {
+        assert(options.allowNotFound);
+        return Promise.resolve(
+          (path.endsWith("/EXISTING")
+            ? { name: "EXISTING", value: "old" }
+            : undefined) as T,
+        );
+      }
+      return Promise.resolve(undefined as T);
+    },
+    get<T>(path: string): Promise<T> {
+      throw new Error("Unexpected GET " + path);
+    },
+  };
+  const sink = new GitHubRepositoryMutationSink({
+    client,
+    owner: "acme",
+    secretValue: () => "unused",
+  });
+
+  await sink.apply("sample", {
+    type: "set-agents-variable",
+    variable: { name: "MISSING", value: "new" },
+  });
+  await sink.apply("sample", {
+    type: "set-agents-variable",
+    variable: { name: "EXISTING", value: "changed" },
+  });
+  await sink.apply("sample", { type: "remove-agents-variable", name: "OLD" });
+
+  assertEquals(requests, [
+    {
+      method: "GET",
+      path: "/repos/acme/sample/agents/variables/MISSING",
+      body: undefined,
+    },
+    {
+      method: "POST",
+      path: "/repos/acme/sample/agents/variables",
+      body: { name: "MISSING", value: "new" },
+    },
+    {
+      method: "GET",
+      path: "/repos/acme/sample/agents/variables/EXISTING",
+      body: undefined,
+    },
+    {
+      method: "PATCH",
+      path: "/repos/acme/sample/agents/variables/EXISTING",
+      body: { name: "EXISTING", value: "changed" },
+    },
+    {
+      method: "DELETE",
+      path: "/repos/acme/sample/agents/variables/OLD",
+      body: undefined,
+    },
+  ]);
+});
+
+Deno.test("personal owners may write Agents secrets on their own repositories", async () => {
+  const calls: string[] = [];
+  const client = new FetchGitHubClient({
+    token: "test",
+    fetch: (input, init) => {
+      calls.push(`${init?.method} ${new URL(String(input)).pathname}`);
+      return Promise.resolve(Response.json({ login: "Mallory" }));
+    },
+  });
+  const sink = new GitHubRepositoryMutationSink({
+    client,
+    owner: "alice",
+    ownerType: "User",
+    secretValue: () => "unused",
+  });
+
+  await assertRejects(
+    () => sink.setSecret("/repos/bob/sample/agents/secrets", "TOKEN", "VALUE"),
+    Error,
+    "endpoint for the configured personal owner",
+  );
+  assertEquals(calls, []);
+  // The owner's own Agents endpoint passes the endpoint check and reaches
+  // token verification, which this client fails on purpose.
+  await assertRejects(
+    () =>
+      sink.setSecret("/repos/alice/sample/agents/secrets", "TOKEN", "VALUE"),
+    Error,
+    "does not match configured personal owner",
+  );
+  assertEquals(calls, ["GET /user"]);
+});
+
 class StatefulRulesetClient implements GitHubClient {
   readonly requests: RecordedRequest[] = [];
   ruleset: Record<string, unknown>;

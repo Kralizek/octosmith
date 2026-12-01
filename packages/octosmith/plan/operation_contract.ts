@@ -59,6 +59,9 @@ export function persistedOperationContract(
       case "remove-actions-variable":
       case "remove-actions-secret":
       case "remove-dependabot-secret":
+      case "set-agents-variable":
+      case "remove-agents-variable":
+      case "remove-agents-secret":
         break;
 
       case "update-actions-settings": {
@@ -117,6 +120,7 @@ export function persistedOperationContract(
 
       case "set-actions-secret":
       case "set-dependabot-secret":
+      case "set-agents-secret":
         break;
 
       case "create-ruleset": {
@@ -511,14 +515,24 @@ export function assertPersistedOperationsExecutable(
         requireNonEmpty(operation.name, "Actions variable name");
         break;
 
+      case "set-agents-variable":
+        requireNonEmpty(operation.variable.name, "Agents variable name");
+        break;
+
+      case "remove-agents-variable":
+        requireNonEmpty(operation.name, "Agents variable name");
+        break;
+
       case "set-actions-secret":
       case "set-dependabot-secret":
+      case "set-agents-secret":
         requireNonEmpty(operation.secret.name, "secret name");
         requireNonEmpty(operation.secret.source, "secret source");
         break;
 
       case "remove-actions-secret":
       case "remove-dependabot-secret":
+      case "remove-agents-secret":
         requireNonEmpty(operation.secret, "secret name");
         break;
 
@@ -640,6 +654,7 @@ export function persistedOperationSecretSources(
     switch (operation.type) {
       case "set-actions-secret":
       case "set-dependabot-secret":
+      case "set-agents-secret":
         sources.add(operation.secret.source);
         break;
 
@@ -665,6 +680,9 @@ export function persistedOperationSecretSources(
       case "remove-actions-variable":
       case "remove-actions-secret":
       case "remove-dependabot-secret":
+      case "set-agents-variable":
+      case "remove-agents-variable":
+      case "remove-agents-secret":
       case "create-ruleset":
       case "update-ruleset":
       case "delete-ruleset":

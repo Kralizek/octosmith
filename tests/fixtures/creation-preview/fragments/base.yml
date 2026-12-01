@@ -22,6 +22,13 @@ repository:
         to: TOKEN
   dependabot:
     secrets: [DEPENDABOT_TOKEN]
+  agents:
+    secrets:
+      - from: FEED_SOURCE
+        to: FEED_CLIENT_ID
+    variables:
+      - name: AGENT_LITERAL
+        value: PRIVATE_LITERAL_SENTINEL
   environments:
     - name: production
       variables: [DEPLOY_REGION]

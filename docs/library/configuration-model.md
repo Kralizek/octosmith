@@ -93,6 +93,7 @@ A repository template can manage:
 - custom properties
 - GitHub Actions settings, variables, and secrets
 - Dependabot secrets
+- Agents secrets and variables read by Copilot
 - rulesets
 - environments
 - managed files

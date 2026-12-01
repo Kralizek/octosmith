@@ -208,9 +208,10 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
     const validEndpoint = suffix !== undefined &&
       (endpoint === "environment"
         ? /^environments\/[^/]+$/.test(suffix)
-        : /^(?:(?:actions|dependabot)|environments\/[^/]+)\/secrets$/.test(
-          suffix,
-        ));
+        : /^(?:(?:actions|dependabot|agents)|environments\/[^/]+)\/secrets$/
+          .test(
+            suffix,
+          ));
     if (
       !validEndpoint ||
       match?.[1].toLowerCase() !== this.#owner.toLowerCase() ||
@@ -386,6 +387,33 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
         await this.#client.request(
           "DELETE",
           this.repo(repository) + "/dependabot/secrets/" +
+            encodeURIComponent(operation.secret),
+        );
+        return;
+      case "set-agents-variable":
+        await this.setVariable(
+          this.repo(repository) + "/agents/variables",
+          operation.variable,
+        );
+        return;
+      case "remove-agents-variable":
+        await this.#client.request(
+          "DELETE",
+          this.repo(repository) + "/agents/variables/" +
+            encodeURIComponent(operation.name),
+        );
+        return;
+      case "set-agents-secret":
+        await this.setSecret(
+          this.repo(repository) + "/agents/secrets",
+          operation.secret.name,
+          operation.secret.source,
+        );
+        return;
+      case "remove-agents-secret":
+        await this.#client.request(
+          "DELETE",
+          this.repo(repository) + "/agents/secrets/" +
             encodeURIComponent(operation.secret),
         );
         return;
@@ -598,8 +626,15 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
     repository: string,
     variable: Variable,
   ): Promise<void> {
+    await this.setVariable(
+      this.repo(repository) + "/actions/variables",
+      variable,
+    );
+  }
+
+  /** Create or update one repository variable under an Actions or Agents base. */
+  async setVariable(base: string, variable: Variable): Promise<void> {
     await this.verifyOwner();
-    const base = this.repo(repository) + "/actions/variables";
     const existing = await this.#client.request<unknown | undefined>(
       "GET",
       base + "/" + encodeURIComponent(variable.name),

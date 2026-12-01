@@ -267,6 +267,14 @@ Deno.test("Actions and Dependabot values merge by destination, not source", asyn
       "    secrets:",
       "      - from: OLD_DEPENDABOT",
       "        to: BOT_TOKEN",
+      "  agents:",
+      "    secrets:",
+      "      - from: OLD_AGENT_SECRET",
+      "        to: FEED_CLIENT_ID",
+      "    variables:",
+      "      - name: FEED_URI_PREFIX",
+      "        value: old",
+      "      - KEEP_AGENT_VARIABLE",
     ]);
     await writeFragment(root, "more.yml", [
       "version: 1",
@@ -287,6 +295,14 @@ Deno.test("Actions and Dependabot values merge by destination, not source", asyn
       "      - from: NEW_DEPENDABOT",
       "        to: BOT_TOKEN",
       "      - EXTRA_BOT_TOKEN",
+      "  agents:",
+      "    secrets:",
+      "      - from: NEW_AGENT_SECRET",
+      "        to: FEED_CLIENT_ID",
+      "      - FEED_TENANT_ID",
+      "    variables:",
+      "      - from: SHARED_FEED_URI_PREFIX",
+      "        to: FEED_URI_PREFIX",
     ]);
     await writeTemplate(root, [
       "version: 1",
@@ -315,6 +331,14 @@ Deno.test("Actions and Dependabot values merge by destination, not source", asyn
     assertEquals(repository.dependabot?.secrets, [
       { from: "NEW_DEPENDABOT", to: "BOT_TOKEN" },
       "EXTRA_BOT_TOKEN",
+    ]);
+    assertEquals(repository.agents?.secrets, [
+      { from: "NEW_AGENT_SECRET", to: "FEED_CLIENT_ID" },
+      "FEED_TENANT_ID",
+    ]);
+    assertEquals(repository.agents?.variables, [
+      { from: "SHARED_FEED_URI_PREFIX", to: "FEED_URI_PREFIX" },
+      "KEEP_AGENT_VARIABLE",
     ]);
   } finally {
     await Deno.remove(root, { recursive: true });

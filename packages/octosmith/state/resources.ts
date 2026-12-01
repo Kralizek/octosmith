@@ -110,6 +110,18 @@ export interface DesiredDependabot {
   readonly secrets?: readonly DesiredSecret[];
 }
 
+/** Describes current Agents secrets and variables read by Copilot. */
+export interface CurrentAgents {
+  readonly secrets: readonly SecretName[];
+  readonly variables: readonly Variable[];
+}
+
+/** Describes desired Agents secrets and variables read by Copilot. */
+export interface DesiredAgents {
+  readonly secrets?: readonly DesiredSecret[];
+  readonly variables?: readonly Variable[];
+}
+
 /** Describes copilot enabled tools. */
 export interface CopilotEnabledTools {
   readonly codeql: boolean;

@@ -253,6 +253,56 @@ Deno.test("state source paginates array and wrapped collections", async () => {
   ]);
 });
 
+Deno.test("Agents collections follow total_count when GitHub caps page size", async () => {
+  const requests: string[] = [];
+  const names = Array.from({ length: 65 }, (_, index) => "ITEM_" + index);
+  const client: GitHubClient = {
+    request<T>(method: string, path: string): Promise<T> {
+      throw new Error("Unexpected request: " + method + " " + path);
+    },
+    get<T>(
+      path: string,
+      query: Readonly<Record<string, GitHubQueryValue>> = {},
+    ): Promise<T> {
+      const page = Number(query.page);
+      requests.push(path + "?page=" + page);
+      // GitHub caps Agents variables at 30 per page regardless of per_page.
+      const items = names.slice((page - 1) * 30, page * 30);
+      if (path === "/repos/acme/sample/agents/variables") {
+        return Promise.resolve({
+          total_count: names.length,
+          variables: items.map((name) => ({ name, value: "v-" + name })),
+        } as T);
+      }
+      if (path === "/repos/acme/sample/agents/secrets") {
+        return Promise.resolve({
+          total_count: names.length,
+          secrets: items.map((name) => ({ name })),
+        } as T);
+      }
+      throw new Error("Unexpected request: " + path);
+    },
+  };
+  const source = new GitHubRepositoryStateSource(client, "acme");
+
+  const [secrets, variables] = await Promise.all([
+    source.getAgentsSecrets("sample"),
+    source.getAgentsVariables("sample"),
+  ]);
+
+  assertEquals(secrets, names);
+  assertEquals(variables[64], { name: "ITEM_64", value: "v-ITEM_64" });
+  assertEquals(variables.length, 65);
+  assertEquals(requests.sort(), [
+    "/repos/acme/sample/agents/secrets?page=1",
+    "/repos/acme/sample/agents/secrets?page=2",
+    "/repos/acme/sample/agents/secrets?page=3",
+    "/repos/acme/sample/agents/variables?page=1",
+    "/repos/acme/sample/agents/variables?page=2",
+    "/repos/acme/sample/agents/variables?page=3",
+  ]);
+});
+
 class MappingStateClient implements GitHubClient {
   request<T>(
     method: string,
