@@ -572,11 +572,22 @@ export class E2ERuntime {
         "--format",
         "json",
       ]);
-      assertEquals(
-        creation.code,
-        0,
-        "Agents creation failed: " + creation.stderr,
-      );
+      if (creation.code !== 0) {
+        // Creation omits provider error messages by design. An ordinary plan
+        // against the retained repository reports the underlying reason,
+        // such as a missing Agent secrets or Agent variables permission.
+        const diagnosis = await this.#repository(name)
+          ? await run("diagnosis", ["plan", "--path", root, "--format", "json"])
+          : undefined;
+        const reason = diagnosis &&
+          (JSON.parse(diagnosis.stdout || "{}") as {
+            repositories?: { error?: string }[];
+          }).repositories?.[0]?.error;
+        throw new Error(
+          "Agents creation failed: " +
+            (reason ?? (creation.stderr || "see agents-creation.json")),
+        );
+      }
       assertEquals(JSON.parse(creation.stdout).status, "completed");
       const repo = await this.#repository(name);
       assert(repo && safeRepository(this.#prefix, repo, E2E_OWNER));
