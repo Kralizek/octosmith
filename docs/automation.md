@@ -54,6 +54,33 @@ values. `--skip-missing-values` remains independent. Persisted `apply --plan`
 ignores this flag and the current secret-mode policy for operation selection; it
 executes only the reviewed stored operations with the existing safety checks.
 
+### Apply conflicts in the Action
+
+Scheduled applies over busy organizations can race with concurrent changes. The
+Action exposes the CLI's opt-in conflict handling for `mode: apply`
+([apply conflicts](cli/plan-and-apply.md#apply-conflicts)):
+
+| Input                  | Default | CLI flag                    |
+| ---------------------- | ------- | --------------------------- |
+| `continue-on-conflict` | `false` | `--continue-on-conflict`    |
+| `retry-conflicts`      | `0`     | `--retry-conflicts <count>` |
+| `retry-delay`          | empty   | `--retry-delay <duration>`  |
+
+```yaml
+- uses: Kralizek/octosmith@v0
+  with:
+    mode: apply
+    github-token: ${{ secrets.OCTOSMITH_TOKEN }}
+    retry-conflicts: 2
+    retry-delay: 30s
+```
+
+`retry-conflicts` accepts `0` to `10` and implies `continue-on-conflict`. An
+empty `retry-delay` uses the CLI default of `30s`; setting it requires
+`retry-conflicts`. These inputs are rejected for `validate` and `plan`. The step
+fails on any non-zero exit code, including `3` (every failed repository hit a
+retryable conflict); see [exit codes](cli/operations.md#exit-codes).
+
 ## Credentials
 
 The credential is exposed to the CLI through `GITHUB_TOKEN`; it is not passed as

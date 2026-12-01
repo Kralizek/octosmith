@@ -20,6 +20,20 @@ Deno.test("action metadata delegates to the CLI package", async () => {
     (runStep?.env as Record<string, string>)?.GITHUB_TOKEN,
     "${{ inputs.github-token }}",
   );
+  const inputs = action.inputs as Record<string, Record<string, string>>;
+  for (
+    const [input, variable, fallback] of [
+      ["continue-on-conflict", "OCTOSMITH_CONTINUE_ON_CONFLICT", "false"],
+      ["retry-conflicts", "OCTOSMITH_RETRY_CONFLICTS", "0"],
+      ["retry-delay", "OCTOSMITH_RETRY_DELAY", ""],
+    ]
+  ) {
+    assertEquals(inputs[input]?.default, fallback);
+    assertEquals(
+      (runStep?.env as Record<string, string>)?.[variable],
+      "${{ inputs." + input + " }}",
+    );
+  }
   assertStringIncludes(
     String(runStep?.run ?? ""),
     "$GITHUB_ACTION_PATH/scripts/run-action.sh",
@@ -94,6 +108,52 @@ for (const value of ["true", "false"]) {
     );
   });
 }
+
+Deno.test("action wrapper maps conflict inputs for apply", async () => {
+  const result = await runActionWrapper({
+    OCTOSMITH_MODE: "apply",
+    OCTOSMITH_CONTINUE_ON_CONFLICT: " TRUE ",
+    OCTOSMITH_RETRY_CONFLICTS: " 02 ",
+    OCTOSMITH_RETRY_DELAY: " 45s ",
+  });
+
+  assertEquals(result.code, 0, result.stderr);
+  assertEquals(result.args.slice(-5), [
+    "--continue-on-conflict",
+    "--retry-conflicts",
+    "2",
+    "--retry-delay",
+    "45s",
+  ]);
+});
+
+Deno.test("action wrapper leaves the retry delay to the CLI default", async () => {
+  const result = await runActionWrapper({
+    OCTOSMITH_MODE: "apply",
+    OCTOSMITH_RETRY_CONFLICTS: "3",
+  });
+
+  assertEquals(result.code, 0, result.stderr);
+  assertEquals(result.args.slice(-2), ["--retry-conflicts", "3"]);
+});
+
+Deno.test("action wrapper omits conflict flags with default inputs", async () => {
+  const result = await runActionWrapper({
+    OCTOSMITH_MODE: "apply",
+    OCTOSMITH_CONTINUE_ON_CONFLICT: "false",
+    OCTOSMITH_RETRY_CONFLICTS: "0",
+    OCTOSMITH_RETRY_DELAY: "",
+  });
+
+  assertEquals(result.code, 0, result.stderr);
+  assertEquals(result.args.slice(-5), [
+    "apply",
+    "--path",
+    ".",
+    "--format",
+    "text",
+  ]);
+});
 
 Deno.test("action wrapper supports offline validate", async () => {
   const result = await runActionWrapper({
@@ -172,6 +232,26 @@ for (
       },
       "events-output is not supported for validate",
     ],
+    [
+      "continue-on-conflict for plan",
+      { OCTOSMITH_MODE: "plan", OCTOSMITH_CONTINUE_ON_CONFLICT: "true" },
+      "continue-on-conflict is only supported for apply",
+    ],
+    [
+      "continue-on-conflict for validate",
+      { OCTOSMITH_MODE: "validate", OCTOSMITH_CONTINUE_ON_CONFLICT: "true" },
+      "continue-on-conflict is only supported for apply",
+    ],
+    [
+      "retry-conflicts for plan",
+      { OCTOSMITH_MODE: "plan", OCTOSMITH_RETRY_CONFLICTS: "2" },
+      "retry-conflicts is only supported for apply",
+    ],
+    [
+      "retry-delay without retry-conflicts",
+      { OCTOSMITH_MODE: "apply", OCTOSMITH_RETRY_DELAY: "30s" },
+      "retry-delay requires retry-conflicts",
+    ],
   ] as const
 ) {
   Deno.test(`action wrapper rejects ${name}`, async () => {
@@ -207,6 +287,30 @@ for (
       "trace",
       { OCTOSMITH_MODE: "plan", OCTOSMITH_TRACE: "maybe" },
       "trace must be either 'true' or 'false'",
+    ],
+    [
+      "continue-on-conflict",
+      { OCTOSMITH_MODE: "apply", OCTOSMITH_CONTINUE_ON_CONFLICT: "maybe" },
+      "continue-on-conflict must be either 'true' or 'false'",
+    ],
+    [
+      "retry-conflicts (not a number)",
+      { OCTOSMITH_MODE: "apply", OCTOSMITH_RETRY_CONFLICTS: "two" },
+      "retry-conflicts must be an integer from 0 to 10",
+    ],
+    [
+      "retry-conflicts (too many)",
+      { OCTOSMITH_MODE: "apply", OCTOSMITH_RETRY_CONFLICTS: "11" },
+      "retry-conflicts must be an integer from 0 to 10",
+    ],
+    [
+      "retry-delay",
+      {
+        OCTOSMITH_MODE: "apply",
+        OCTOSMITH_RETRY_CONFLICTS: "1",
+        OCTOSMITH_RETRY_DELAY: "soon",
+      },
+      "retry-delay must be a duration",
     ],
   ] as const
 ) {
