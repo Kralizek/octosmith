@@ -37,6 +37,18 @@ inputs:
     description: Optional writable path for NDJSON Hooksmith resource events
     required: false
     default: ""
+  continue-on-conflict:
+    description: Continue with later repositories when one fails its pre-mutation recheck (apply only)
+    required: false
+    default: "false"
+  retry-conflicts:
+    description: Re-plan and retry repositories that fail with a retryable conflict, up to this many times (0-10, apply only)
+    required: false
+    default: "0"
+  retry-delay:
+    description: Delay before each conflict retry, such as 30s, 2m or 500ms; empty uses the CLI default of 30s (requires retry-conflicts)
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -59,4 +71,7 @@ runs:
         OCTOSMITH_TRACE: ${{ inputs.trace }}
         OCTOSMITH_INCLUDE_SECRETS: ${{ inputs.include-secrets }}
         OCTOSMITH_EVENTS_OUTPUT: ${{ inputs.events-output }}
+        OCTOSMITH_CONTINUE_ON_CONFLICT: ${{ inputs.continue-on-conflict }}
+        OCTOSMITH_RETRY_CONFLICTS: ${{ inputs.retry-conflicts }}
+        OCTOSMITH_RETRY_DELAY: ${{ inputs.retry-delay }}
       run: bash "$GITHUB_ACTION_PATH/scripts/run-action.sh"
