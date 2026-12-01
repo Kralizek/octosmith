@@ -22,7 +22,11 @@ import {
   GitHubRepositoryMutationSink,
   GitHubRequestError,
 } from "@octosmith/octosmith";
-import { createGitHubRuntime, main } from "../../packages/cli/mod.ts";
+import {
+  type ApplyRuntime,
+  createGitHubRuntime,
+  main,
+} from "../../packages/cli/mod.ts";
 import { currentState } from "../plan/fixtures.ts";
 
 for (
@@ -1549,6 +1553,8 @@ async function withCli(
       files: readonly DesiredFile[],
       labels?: readonly string[],
     ) => Promise<void>;
+    /** Run a one-shot hook immediately before the next apply-time recheck. */
+    onRecheck: (hook: () => void) => void;
     run: (
       args: readonly string[],
     ) => Promise<
@@ -1561,7 +1567,8 @@ async function withCli(
   }) => Promise<void>,
 ) {
   const root = await Deno.makeTempDir();
-  const runtime = createGitHubRuntime({
+  let recheckHook: (() => void) | undefined;
+  const githubRuntime = createGitHubRuntime({
     token: "test-token",
     fetch: async (input, init) => {
       const url = new URL(String(input));
@@ -1586,11 +1593,23 @@ async function withCli(
       }
     },
   });
+  const runtime: ApplyRuntime = {
+    ...githubRuntime,
+    recheck: async (...args: Parameters<ApplyRuntime["recheck"]>) => {
+      const hook = recheckHook;
+      recheckHook = undefined;
+      hook?.();
+      return await githubRuntime.recheck(...args);
+    },
+  };
   try {
     await Deno.mkdir(root + "/templates");
     await Deno.mkdir(root + "/files");
     await test({
       root,
+      onRecheck: (hook) => {
+        recheckHook = hook;
+      },
       configure: async (files, labels = []) => {
         await Deno.writeTextFile(
           root + "/octosmith.yml",
@@ -1763,6 +1782,153 @@ Deno.test("CLI persisted plans reject moved targets, incomplete snapshots and ch
     );
     assertEquals((await run(["apply", "--plan", plan])).code, 1);
     assertEquals(client.pulls[0].state, "open");
+  });
+});
+
+type RepositoryResult = { status: string; error?: string };
+
+function onlyRepository(report: Record<string, unknown>): RepositoryResult {
+  const repositories = report.repositories as RepositoryResult[];
+  assertEquals(repositories.length, 1);
+  const { status, error } = repositories[0];
+  return { status, ...(error !== undefined && { error }) };
+}
+
+Deno.test("CLI fresh apply ignores unmanaged target commits before an unchanged recheck", async () => {
+  const client = new ReconciliationClient({ "A.md": "A" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() =>
+      client.advanceTarget({
+        ...client.files("main"),
+        "config/app.test.yaml": "changed",
+      })
+    );
+    const before = client.requests.length;
+    const applied = await run(["apply"]);
+    assertEquals(onlyRepository(applied.report), { status: "unchanged" });
+    assertEquals(applied.code, 0);
+    assertEquals(client.pulls, []);
+    assert(
+      client.requests.slice(before).every((request) =>
+        request.method === "GET"
+      ),
+    );
+  });
+});
+
+Deno.test("CLI fresh apply delivers PR files onto the rechecked target after an unmanaged commit", async () => {
+  const client = new ReconciliationClient({ "README.md": "readme" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() =>
+      client.advanceTarget({
+        ...client.files("main"),
+        "config/app.stage.yaml": "changed",
+      })
+    );
+    const applied = await run(["apply"]);
+    assertEquals(onlyRepository(applied.report).status, "applied");
+    assertEquals(applied.code, 0);
+    assertEquals(client.pulls.length, 1);
+    const head = client.commits.get(client.refs.get("octosmith/reconcile")!)!;
+    assertEquals(head.parents.map((parent) => parent.sha), [
+      client.refs.get("main")!,
+    ]);
+    assertEquals(client.files(), {
+      "A.md": "A",
+      "README.md": "readme",
+      "config/app.stage.yaml": "changed",
+    });
+  });
+});
+
+const managedPathChanges: readonly {
+  readonly name: string;
+  readonly initial: Tree;
+  readonly files: readonly DesiredFile[];
+  readonly advance: Tree;
+}[] = [
+  {
+    name: "exact",
+    initial: { "A.md": "old" },
+    files: [fileA],
+    advance: { "A.md": "edited concurrently" },
+  },
+  {
+    name: "exists",
+    initial: { "E.md": "seed" },
+    files: [{ path: "E.md", ensure: "exists", content: "seed" }, fileA],
+    advance: { "E.md": "edited concurrently" },
+  },
+  {
+    name: "absent",
+    initial: { "X.md": "obsolete" },
+    files: [{ path: "X.md", ensure: "absent" }],
+    advance: { "X.md": "edited concurrently" },
+  },
+  {
+    name: "absent (recreated)",
+    initial: {},
+    files: [{ path: "X.md", ensure: "absent" }, fileA],
+    advance: { "X.md": "created concurrently" },
+  },
+];
+
+for (const scenario of managedPathChanges) {
+  Deno.test(
+    "CLI fresh apply still fails before mutation when a managed " +
+      scenario.name + " path changes",
+    async () => {
+      const client = new ReconciliationClient(scenario.initial);
+      await withCli(client, async ({ configure, onRecheck, run }) => {
+        await configure(scenario.files);
+        onRecheck(() =>
+          client.advanceTarget({ ...client.files("main"), ...scenario.advance })
+        );
+        const before = client.requests.length;
+        const applied = await run(["apply"]);
+        assertEquals(applied.code, 1);
+        assertEquals(onlyRepository(applied.report), {
+          status: "failed",
+          error: "Resource state changed after apply preparation",
+        });
+        assertEquals(client.pulls, []);
+        assertEquals(client.refs.get("octosmith/reconcile"), undefined);
+        assert(
+          client.requests.slice(before).every((request) =>
+            request.method === "GET"
+          ),
+        );
+      });
+    },
+  );
+}
+
+Deno.test("CLI persisted PR-mode plans still reject unmanaged target commits at recheck", async () => {
+  const client = new ReconciliationClient({ "A.md": "A" });
+  await withCli(client, async ({ root, configure, onRecheck, run }) => {
+    await configure([fileA]);
+    const plan = root + "/plan.json";
+    assertEquals((await run(["plan", "--out", plan])).code, 0);
+    onRecheck(() =>
+      client.advanceTarget({
+        ...client.files("main"),
+        "config/app.test.yaml": "changed",
+      })
+    );
+    const before = client.requests.length;
+    const applied = await run(["apply", "--plan", plan]);
+    assertEquals(applied.code, 1);
+    assertEquals(onlyRepository(applied.report), {
+      status: "failed",
+      error: "Resource state changed after apply preparation",
+    });
+    assert(
+      client.requests.slice(before).every((request) =>
+        request.method === "GET"
+      ),
+    );
   });
 });
 

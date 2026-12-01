@@ -9,10 +9,27 @@ import {
   type RepositoryReport,
 } from "@octosmith/octosmith";
 
+/** Options for the pre-mutation recheck of one prepared resource. */
+export interface RecheckOptions {
+  /**
+   * Accept a pull-request target that advanced only through commits outside
+   * managed paths, and rebase the prepared managed-file snapshot onto the
+   * verified target. Fresh apply enables this; persisted plans keep their
+   * exact target snapshot.
+   */
+  readonly rebaseManagedFiles?: boolean;
+}
+
+/** Options for executing already-built resource plans. */
+export interface ExecuteExecutableResourcesOptions extends RecheckOptions {}
+
 /** Minimal runtime capability required to execute an already-built plan. */
 export interface ExecutablePlanRuntime {
   prepare(resource: ExecutableResourcePlan): void | Promise<void>;
-  recheck(resource: ExecutableResourcePlan): void | Promise<void>;
+  recheck(
+    resource: ExecutableResourcePlan,
+    options?: RecheckOptions,
+  ): void | Promise<void>;
   apply(
     resource: ExecutableResourcePlan,
     onPullRequest?: (result: PullRequestResult) => void | Promise<void>,
@@ -27,6 +44,7 @@ export async function executeExecutableResources(
     report: RepositoryReport,
   ) => void | Promise<void>,
   onPullRequest?: (result: PullRequestResult) => void | Promise<void>,
+  options: ExecuteExecutableResourcesOptions = {},
 ): Promise<void> {
   for (const resource of resources) {
     assertPersistedOperationsExecutable(resource.plan.operations);
@@ -35,7 +53,9 @@ export async function executeExecutableResources(
 
   for (const resource of resources) {
     try {
-      await runtime.recheck(resource);
+      await runtime.recheck(resource, {
+        rebaseManagedFiles: options.rebaseManagedFiles,
+      });
 
       const applied = await runtime.apply(resource, onPullRequest);
       await onRepositoryApplied(

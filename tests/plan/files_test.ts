@@ -1,8 +1,10 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertThrows } from "@std/assert";
 import {
   buildPlan,
   fileExecutionBranch,
+  hashCanonical,
   type Operation,
+  projectOwnedCurrentState,
 } from "../../packages/octosmith/mod.ts";
 import { currentState } from "./fixtures.ts";
 
@@ -206,4 +208,60 @@ Deno.test("batched file operations consume one ordered execution branch", () => 
     Error,
     "one execution branch",
   );
+});
+
+Deno.test("managed-file base projection compares managed blobs instead of the target commit", async () => {
+  const desired = {
+    repository: "sample",
+    template: "code",
+    files: [
+      { path: "managed.yml", ensure: "exact" as const, content: "managed" },
+      { path: "seed.md", ensure: "exists" as const, content: "seed" },
+      { path: "obsolete.md", ensure: "absent" as const },
+    ],
+  };
+  const planned = currentState({
+    filesBranch: "main",
+    filesBaseSha: "commit-1",
+    files: [
+      { path: "managed.yml", content: "managed", sha: "managed-sha" },
+      { path: "seed.md", content: "seed", sha: "seed-sha" },
+    ],
+  });
+  const hash = async (
+    state: typeof planned,
+    managedFileBase?: "commit" | "paths",
+  ) =>
+    (await hashCanonical(
+      projectOwnedCurrentState(state, desired, [], [], { managedFileBase }),
+    )).hash;
+  const advanced = { ...planned, filesBaseSha: "commit-2" };
+
+  assertEquals(
+    await hash(planned),
+    (await hashCanonical(projectOwnedCurrentState(planned, desired))).hash,
+  );
+  assertEquals(await hash(planned, "commit"), await hash(planned));
+  assert(await hash(advanced, "commit") !== await hash(planned, "commit"));
+  assertEquals(await hash(advanced, "paths"), await hash(planned, "paths"));
+
+  for (
+    const files of [
+      [
+        { path: "managed.yml", content: "managed", sha: "managed-sha" },
+        { path: "seed.md", content: "edited", sha: "edited-sha" },
+      ],
+      [
+        { path: "managed.yml", content: "managed", sha: "managed-sha" },
+        { path: "seed.md", content: "seed", sha: "seed-sha" },
+        { path: "obsolete.md", content: "back", sha: "obsolete-sha" },
+      ],
+      [{ path: "seed.md", content: "seed", sha: "seed-sha" }],
+    ]
+  ) {
+    assert(
+      await hash({ ...advanced, files }, "paths") !==
+        await hash(planned, "paths"),
+    );
+  }
 });

@@ -361,6 +361,15 @@ close obsolete PRs without introducing lifecycle commands into persisted plans.
 Any target advancement invalidates a saved PR-mode plan, including changes to
 unmanaged files. Old PR-mode artifacts without this snapshot must be recreated.
 
+Fresh apply holds the same snapshot in memory but does not depend on the exact
+target commit. Its pre-mutation recheck projects owned state with
+`managedFileBase: "paths"`, which replaces the target commit with the blob
+identity or absence of every managed path. When only the commit moved, the
+runtime re-prepares the resource's sink with the snapshot rebased onto the
+commit it just verified, so delivery's own target checks use that commit rather
+than failing later, possibly after other mutations. Persisted replay keeps the
+default `commit` projection, so saved-plan state hashes are unchanged.
+
 The GitHub sink shares the planner's file-delta computation and verifies that
 the saved operations equal the complete desired delta. It builds a fresh tree on
 the target and uses atomic GraphQL ref updates with expected-old-SHA guards. A

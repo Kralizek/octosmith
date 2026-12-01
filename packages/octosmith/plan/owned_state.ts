@@ -18,12 +18,29 @@ import { persistedOperationContract } from "./operation_contract.ts";
  */
 export type OwnedCurrentState = Readonly<Record<string, unknown>>;
 
+/** Options controlling how {@link projectOwnedCurrentState} projects state. */
+export interface ProjectOwnedCurrentStateOptions {
+  /**
+   * How a pull-request managed-file snapshot participates in the projection.
+   *
+   * - `commit` (default) includes the immutable target commit, so any target
+   *   advancement changes the projection, including commits that touch only
+   *   unmanaged paths. Persisted plans rely on this.
+   * - `paths` omits the target commit and includes the blob identity (or
+   *   absence) of every managed path instead, so only changes to managed paths
+   *   change the projection. Fresh apply uses this to tolerate unrelated
+   *   commits and then rebases its snapshot onto the verified target.
+   */
+  readonly managedFileBase?: "commit" | "paths";
+}
+
 /** Project current state to planner-owned state plus exact replay dependencies. */
 export function projectOwnedCurrentState(
   current: CurrentState,
   desired: DesiredState,
   operations: readonly Operation[] = [],
   skippedRuntimeReferences: readonly RuntimeReference[] = [],
+  options: ProjectOwnedCurrentStateOptions = {},
 ): OwnedCurrentState {
   const strict = desired.collections === "strict";
   const skipped = (
@@ -234,7 +251,14 @@ export function projectOwnedCurrentState(
   }
 
   if (current.filesBaseSha !== undefined) {
-    projected.filesBaseSha = current.filesBaseSha;
+    if (options.managedFileBase === "paths") {
+      projected.managedFileBlobs = projectManagedFileBlobs(
+        current.files,
+        desired.files ?? [],
+      );
+    } else {
+      projected.filesBaseSha = current.filesBaseSha;
+    }
     projected.filesBranch = current.filesBranch ??
       current.settings.defaultBranch;
   }
@@ -418,6 +442,24 @@ function projectEnvironments(
       String(Reflect.get(right, "name")),
     )
   );
+}
+
+function projectManagedFileBlobs(
+  current: CurrentState["files"],
+  desired: NonNullable<DesiredState["files"]>,
+): readonly unknown[] {
+  const currentByPath = new Map(current.map((file) => [file.path, file]));
+  const paths = new Set([
+    ...desired.map((file) => file.path),
+    ...currentByPath.keys(),
+  ]);
+
+  return [...paths].sort().map((path) => {
+    const actual = currentByPath.get(path);
+    return actual === undefined
+      ? { path, exists: false }
+      : { path, exists: true, sha: actual.sha };
+  });
 }
 
 function projectFiles(
