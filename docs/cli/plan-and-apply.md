@@ -108,6 +108,16 @@ GITHUB_TOKEN=... octosmith apply --path ./configuration --quiet
 `apply` reads fresh GitHub state, builds a new plan, and applies that plan by
 default.
 
+Every repository is prepared before the first mutation, then rechecked
+immediately before its own mutations. The recheck fails the repository with
+`Resource state changed after apply preparation` when state Octosmith owns has
+changed since planning. In pull-request file mode, managed files are compared by
+the blob identity (or absence) of each managed path at the target branch, not by
+the target commit: a commit that touches only unmanaged paths does not fail the
+recheck, and the managed-file pull request is built on the commit the recheck
+verified. Any change to a managed path, including `exists` and `absent` paths,
+still fails the repository before it is mutated.
+
 Use `--quiet` to suppress the normal report. Errors remain on stderr and the
 exit code is unchanged.
 
@@ -140,9 +150,11 @@ executed exactly and are never rebuilt.
 
 PR-mode artifacts also contain the complete desired managed files and target
 commit snapshot, but never PR numbers, URLs, or lifecycle commands. Target
-advancement or missing snapshots require a new plan. An empty operation list
-still runs apply-time PR reconciliation and can close an obsolete PR. Direct
-delivery retains its existing managed-path concurrency semantics.
+advancement or missing snapshots require a new plan. Unlike fresh apply, this
+includes commits that touch only unmanaged paths, both at preflight and at the
+pre-mutation recheck. An empty operation list still runs apply-time PR
+reconciliation and can close an obsolete PR. Direct delivery retains its
+existing managed-path concurrency semantics.
 
 Apply is not transactional. If one operation fails, earlier operations for that
 repository may already have been applied. Remaining operations for that

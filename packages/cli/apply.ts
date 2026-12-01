@@ -26,7 +26,10 @@ import {
   shouldIncludeSecrets,
   withoutSkippedRuntimeValues,
 } from "@octosmith/octosmith";
-import { executeExecutableResources } from "./execution.ts";
+import {
+  executeExecutableResources,
+  type RecheckOptions,
+} from "./execution.ts";
 import {
   applyPlan,
   type ApplyPlanResult,
@@ -44,6 +47,8 @@ import {
   resolveGitHubOwnerContext,
 } from "@octosmith/octosmith";
 import { resolveTemplateIdentity } from "./template.ts";
+
+export type { RecheckOptions } from "./execution.ts";
 
 /** Describes apply mode. */
 export type ApplyMode = "plan" | "apply";
@@ -70,7 +75,10 @@ export interface ApplyRuntime {
 
   prepare(resource: ExecutableResourcePlan): void | Promise<void>;
 
-  recheck(resource: ExecutableResourcePlan): void | Promise<void>;
+  recheck(
+    resource: ExecutableResourcePlan,
+    options?: RecheckOptions,
+  ): void | Promise<void>;
 
   apply(
     resource: ExecutableResourcePlan,
@@ -118,6 +126,26 @@ export function createGitHubRuntime(
       owners.set(key, resolution);
     }
     return await resolution;
+  };
+
+  const prepareSink = async (
+    resource: ExecutableResourcePlan,
+    managedFiles: ExecutableResourcePlan["plan"]["managedFiles"],
+  ) => {
+    if (!sink) {
+      throw new Error("GitHub runtime has not discovered repositories yet");
+    }
+    const prepared = sink.prepare
+      ? await sink.prepare(
+        resource.plan.repository,
+        resource.plan.operations,
+        resource.current.filesBranch ??
+          resource.current.settings.defaultBranch,
+        managedFiles,
+        (resource.skippedRuntimeReferences?.length ?? 0) === 0,
+      )
+      : sink;
+    preparedSinks.set(resource.plan.repository, prepared);
   };
 
   return {
@@ -221,20 +249,10 @@ export function createGitHubRuntime(
           );
         }
       }
-      const prepared = sink.prepare
-        ? await sink.prepare(
-          resource.plan.repository,
-          resource.plan.operations,
-          resource.current.filesBranch ??
-            resource.current.settings.defaultBranch,
-          resource.plan.managedFiles,
-          (resource.skippedRuntimeReferences?.length ?? 0) === 0,
-        )
-        : sink;
-      preparedSinks.set(resource.plan.repository, prepared);
+      await prepareSink(resource, resource.plan.managedFiles);
     },
 
-    async recheck(resource) {
+    async recheck(resource, recheckOptions = {}) {
       if (!source || !loadedConfiguration) {
         throw new Error("GitHub runtime has not discovered repositories yet");
       }
@@ -265,25 +283,38 @@ export function createGitHubRuntime(
         resource.plan.operations,
         { authoritativeFiles: fileChanges?.mode === "pull_request" },
       );
-      const before = await hashCanonical(
+      // A fresh PR-mode plan only depends on the managed paths at the target,
+      // not on the target commit itself. Compare managed blobs instead of the
+      // commit, then move the prepared snapshot to the verified commit so
+      // delivery validates against the same target this recheck observed.
+      const rebase = recheckOptions.planSource === "fresh" &&
+        fileChanges?.mode === "pull_request" &&
+        resource.plan.managedFiles?.baseSha !== undefined &&
+        resource.current.filesBaseSha !== undefined &&
+        current.filesBaseSha !== undefined;
+      const project = (state: typeof current) =>
         projectOwnedCurrentState(
-          resource.current,
+          state,
           resource.desired,
           resource.plan.operations,
           resource.skippedRuntimeReferences,
-        ),
-      );
-      const after = await hashCanonical(
-        projectOwnedCurrentState(
-          current,
-          resource.desired,
-          resource.plan.operations,
-          resource.skippedRuntimeReferences,
-        ),
-      );
+          { managedFileBase: rebase ? "paths" : "commit" },
+        );
+      const before = await hashCanonical(project(resource.current));
+      const after = await hashCanonical(project(current));
 
       if (before.hash !== after.hash) {
         throw new Error("Resource state changed after apply preparation");
+      }
+
+      if (
+        rebase && resource.plan.managedFiles !== undefined &&
+        current.filesBaseSha !== resource.current.filesBaseSha
+      ) {
+        await prepareSink(resource, {
+          ...resource.plan.managedFiles,
+          baseSha: current.filesBaseSha!,
+        });
       }
     },
 
@@ -502,6 +533,7 @@ export async function apply(
     prepared,
     options.onRepositoryApplied,
     options.onPullRequest,
+    { planSource: "fresh" },
   );
 }
 

@@ -9,10 +9,31 @@ import {
   type RepositoryReport,
 } from "@octosmith/octosmith";
 
+/** Options for the pre-mutation recheck of one prepared resource. */
+export interface RecheckOptions {
+  /**
+   * Where the executed plan came from.
+   *
+   * - `fresh`: planned from live state by this invocation. A pull-request
+   *   target that advanced only through commits outside managed paths is
+   *   accepted, and the prepared managed-file snapshot is rebased onto the
+   *   verified target.
+   * - `persisted` (default): replayed from a saved plan, which keeps its exact
+   *   target snapshot.
+   */
+  readonly planSource?: "fresh" | "persisted";
+}
+
+/** Options for executing already-built resource plans. */
+export interface ExecuteExecutableResourcesOptions extends RecheckOptions {}
+
 /** Minimal runtime capability required to execute an already-built plan. */
 export interface ExecutablePlanRuntime {
   prepare(resource: ExecutableResourcePlan): void | Promise<void>;
-  recheck(resource: ExecutableResourcePlan): void | Promise<void>;
+  recheck(
+    resource: ExecutableResourcePlan,
+    options?: RecheckOptions,
+  ): void | Promise<void>;
   apply(
     resource: ExecutableResourcePlan,
     onPullRequest?: (result: PullRequestResult) => void | Promise<void>,
@@ -27,6 +48,7 @@ export async function executeExecutableResources(
     report: RepositoryReport,
   ) => void | Promise<void>,
   onPullRequest?: (result: PullRequestResult) => void | Promise<void>,
+  options: ExecuteExecutableResourcesOptions = {},
 ): Promise<void> {
   for (const resource of resources) {
     assertPersistedOperationsExecutable(resource.plan.operations);
@@ -35,7 +57,7 @@ export async function executeExecutableResources(
 
   for (const resource of resources) {
     try {
-      await runtime.recheck(resource);
+      await runtime.recheck(resource, { planSource: options.planSource });
 
       const applied = await runtime.apply(resource, onPullRequest);
       await onRepositoryApplied(
