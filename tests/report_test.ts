@@ -238,6 +238,32 @@ Deno.test("state conflicts report changed paths in JSON and text", () => {
   );
 });
 
+Deno.test("text renderer shows attempts for retried repositories", () => {
+  const rendered = renderReport({
+    organization: "example-org",
+    startedAt: new Date(0),
+    completedAt: new Date(1),
+    repositories: [
+      {
+        ...reportAppliedRepository(
+          "repository:example",
+          "repo-a",
+          [evaluation],
+          [{ operation, status: "applied" }],
+        ),
+        attempts: 2,
+      },
+      reportAppliedRepository("repository:example", "repo-b", [], []),
+    ],
+  });
+
+  assertStringIncludes(
+    rendered,
+    "repo-a [repository:example] — applied after 2 attempts",
+  );
+  assertStringIncludes(rendered, "repo-b [repository:example] — unchanged\n");
+});
+
 Deno.test("text renderer uses concise status icons and hides unchanged items", () => {
   const report: Report = {
     organization: "acme",

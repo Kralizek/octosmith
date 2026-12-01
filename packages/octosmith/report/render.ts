@@ -296,8 +296,12 @@ function renderRepository(repository: RepositoryReport): string {
     ? " [" + (repository.templateName ?? repository.template) + "]"
     : "";
 
+  const attempts = repository.attempts !== undefined && repository.attempts > 1
+    ? " after " + repository.attempts + " attempts"
+    : "";
+
   return statusSymbol(repository.status) + " " +
-    repository.repository + template + " — " + repository.status;
+    repository.repository + template + " — " + repository.status + attempts;
 }
 
 const changedPathLimit = 10;

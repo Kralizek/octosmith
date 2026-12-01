@@ -134,13 +134,17 @@ The CLI returns:
   [apply conflicts](plan-and-apply.md#apply-conflicts)) and no repository is
   partially applied. Nothing was written to those repositories, so rerunning the
   same fresh `apply` is safe. Any other failure in the same run, and every
-  conflict during `apply --plan`, exits `1` instead.
+  conflict during `apply --plan`, exits `1` instead. With `--retry-conflicts`,
+  this applies to the outcome after the last retry.
 
 Earlier releases exited `1` for these conflicts too. Callers that treat only
 exactly `1` as failure must also treat `3` (and any other non-zero code) as a
 failure; callers that check for any non-zero status are unaffected.
 
-For example, a wrapper can retry only benign races without parsing events:
+`apply --retry-conflicts` retries conflicting repositories without rerunning the
+whole apply ([conflict retries](plan-and-apply.md#conflict-retries)).
+Alternatively, a wrapper can retry the whole run on benign races without parsing
+events:
 
 ```sh
 for attempt in 1 2 3; do

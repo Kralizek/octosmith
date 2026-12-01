@@ -61,6 +61,11 @@ export interface RepositoryReport {
    * `state_changed`. Paths name keys and collection members, never values.
    */
   readonly changed?: readonly string[];
+  /**
+   * Apply attempts made for this repository when it was retried after a
+   * retryable conflict; absent when it was attempted once.
+   */
+  readonly attempts?: number;
   readonly diagnostics?: readonly RuntimeReferenceDiagnostic[];
   readonly pullRequests?: readonly PullRequestResult[];
 }

@@ -17,6 +17,8 @@ export interface RepositoryEventData {
   readonly retryable?: boolean;
   /** Owned-state paths that changed, for `state_changed`; never values. */
   readonly changed?: readonly string[];
+  /** Apply attempts made for a repository retried after conflicts. */
+  readonly attempts?: number;
 }
 
 /** Convert a repository report into a resource event. */
@@ -49,6 +51,7 @@ export function toRepositoryEvent(
       ...(report.errorCode !== undefined && { errorCode: report.errorCode }),
       ...(report.retryable !== undefined && { retryable: report.retryable }),
       ...(report.changed !== undefined && { changed: report.changed }),
+      ...(report.attempts !== undefined && { attempts: report.attempts }),
     },
   };
 }

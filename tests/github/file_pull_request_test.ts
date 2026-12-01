@@ -2059,6 +2059,37 @@ Deno.test("CLI fresh apply still treats a default-branch switch as a conflict", 
   });
 });
 
+Deno.test("CLI conflict retry re-plans a concurrently edited managed file", async () => {
+  const client = new ReconciliationClient({ "A.md": "old" });
+  await withCli(client, async ({ configure, onRecheck, run }) => {
+    await configure([fileA]);
+    onRecheck(() =>
+      client.advanceTarget({ ...client.files("main"), "A.md": "edited" })
+    );
+    const applied = await run([
+      "apply",
+      "--retry-conflicts",
+      "1",
+      "--retry-delay",
+      "0s",
+    ]);
+    assertEquals(applied.code, 0);
+    const [repository] = applied.report.repositories as {
+      status: string;
+      attempts?: number;
+    }[];
+    assertEquals(repository.status, "applied");
+    assertEquals(repository.attempts, 2);
+    assertEquals(client.pulls.length, 1);
+    assertEquals(client.files()["A.md"], "A");
+    assertEquals(
+      applied.events.filter((event) => event.type === "resource.applied")
+        .length,
+      1,
+    );
+  });
+});
+
 Deno.test("CLI fresh apply reports a retryable selection conflict with exit code 3", async () => {
   const client = new ReconciliationClient({ "A.md": "A" });
   await withCli(client, async ({ configure, onRecheck, run }) => {
