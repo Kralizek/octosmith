@@ -16,6 +16,7 @@ import type {
   Variable,
 } from "../mod.ts";
 import { type GitHubClient, GitHubRequestError } from "./client.ts";
+import { getAllWrappedPages, PAGE_SIZE } from "./pagination.ts";
 import type {
   RepositoryHistory,
   RepositoryStateSource,
@@ -263,6 +264,38 @@ export class GitHubRepositoryStateSource implements RepositoryStateSource {
     return secrets.map((secret) => secret.name);
   }
 
+  async getAgentsSecrets(
+    repository: string,
+  ): Promise<readonly SecretName[]> {
+    const secrets = await getAllWrappedPages<
+      { readonly name: string }
+    >(
+      this.client,
+      this.repo(repository) + "/agents/secrets",
+      "secrets",
+    );
+
+    return secrets.map((secret) => secret.name);
+  }
+
+  async getAgentsVariables(repository: string): Promise<readonly Variable[]> {
+    const variables = await getAllWrappedPages<
+      {
+        readonly name: string;
+        readonly value: string;
+      }
+    >(
+      this.client,
+      this.repo(repository) + "/agents/variables",
+      "variables",
+    );
+
+    return variables.map((variable) => ({
+      name: variable.name,
+      value: variable.value,
+    }));
+  }
+
   async getRulesets(repository: string): Promise<readonly CurrentRuleset[]> {
     const summaries = await getAllPages<
       {
@@ -433,8 +466,6 @@ export class GitHubRepositoryStateSource implements RepositoryStateSource {
   }
 }
 
-const PAGE_SIZE = 100;
-
 async function getAllPages<T>(
   client: GitHubClient,
   path: string,
@@ -448,27 +479,6 @@ async function getAllPages<T>(
       per_page: PAGE_SIZE,
       page,
     });
-    result.push(...items);
-
-    if (items.length < PAGE_SIZE) {
-      return result;
-    }
-  }
-}
-
-async function getAllWrappedPages<T>(
-  client: GitHubClient,
-  path: string,
-  field: string,
-): Promise<readonly T[]> {
-  const result: T[] = [];
-
-  for (let page = 1;; page++) {
-    const response = await client.get<Record<string, unknown>>(path, {
-      per_page: PAGE_SIZE,
-      page,
-    });
-    const items = Reflect.get(response, field) as readonly T[];
     result.push(...items);
 
     if (items.length < PAGE_SIZE) {

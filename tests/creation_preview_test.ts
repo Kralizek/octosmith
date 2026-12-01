@@ -144,6 +144,7 @@ Deno.test({
         ["custom_properties", "not_applicable"],
         ["actions", "not_applicable"],
         ["dependabot", "not_applicable"],
+        ["agents", "not_applicable"],
         ["environments", "not_applicable"],
         ["rulesets", "not_applicable"],
       ],
@@ -349,6 +350,7 @@ Deno.test({
       "resolved",
       "resolved",
       "resolved",
+      "resolved",
     ]);
     assertEquals(
       result.resources.find(({ category }) => category === "teams"),
@@ -369,6 +371,17 @@ Deno.test({
         targets: [],
         secretCount: 1,
         variableCount: 2,
+      },
+    );
+    assertEquals(
+      result.resources.find(({ category }) => category === "agents"),
+      {
+        category: "agents",
+        status: "resolved",
+        fields: ["secrets", "variables"],
+        targets: [],
+        secretCount: 1,
+        variableCount: 1,
       },
     );
     assertEquals(
@@ -567,6 +580,7 @@ Deno.test("creation dry-run checks runtime values and secret policy in text and 
       assertEquals(rendered.includes("PRIVATE-AVAILABLE-VALUE"), false);
       assertStringIncludes(rendered, "DEPENDABOT_TOKEN");
       assertStringIncludes(rendered, "DEPLOY_REGION");
+      assertStringIncludes(rendered, "FEED_SOURCE");
       assertStringIncludes(
         rendered,
         format === "json"
@@ -578,7 +592,7 @@ Deno.test("creation dry-run checks runtime values and secret policy in text and 
       if (format === "json") {
         const result = JSON.parse(rendered) as RepositoryCreationPreview;
         assertEquals(result.ready, skip);
-        assertEquals(result.runtimeDiagnostics?.length, 4);
+        assertEquals(result.runtimeDiagnostics?.length, 5);
         assertEquals(
           result.runtimeDiagnostics?.some(({ name }) => name === "BUILD_VALUE"),
           false,
@@ -617,7 +631,7 @@ Deno.test("creation preview separates manual policy exclusions from unavailable 
     assertEquals(
       result.runtimeDiagnostics?.filter(({ code }) => code === "skipped_secret")
         .length,
-      includeSecrets ? 3 : 0,
+      includeSecrets ? 4 : 0,
     );
     assertEquals(
       result.runtimeDiagnostics?.some(({ code }) =>

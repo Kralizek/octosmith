@@ -363,6 +363,10 @@ function describeItem(item: ApplyItemReport): string {
     case "dependabot-secret":
       return "Dependabot secret " + String(details.name) +
         actionSuffix(details);
+    case "agents-variable":
+      return "Agents variable " + String(details.name) + actionSuffix(details);
+    case "agents-secret":
+      return "Agents secret " + String(details.name) + actionSuffix(details);
     case "label":
       return "Label " + String(details.name) + actionSuffix(details);
     case "team-permission": {

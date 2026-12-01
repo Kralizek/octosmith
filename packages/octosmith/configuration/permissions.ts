@@ -201,6 +201,18 @@ function potentialOperationTypes(
     }
     if (strict) types.push("remove-dependabot-secret");
   }
+  if (repository.agents?.secrets !== undefined) {
+    if (repository.agents.secrets.length > 0) {
+      types.push("set-agents-secret");
+    }
+    if (strict) types.push("remove-agents-secret");
+  }
+  if (repository.agents?.variables !== undefined) {
+    if (repository.agents.variables.length > 0) {
+      types.push("set-agents-variable");
+    }
+    if (strict) types.push("remove-agents-variable");
+  }
   if (repository.teams !== undefined) {
     if (repository.teams.length > 0) types.push("set-team-permission");
     if (strict) types.push("remove-team-permission");

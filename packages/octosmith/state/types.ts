@@ -8,10 +8,12 @@ import type {
 } from "../types.ts";
 import type {
   CurrentActions,
+  CurrentAgents,
   CurrentCopilotSettings,
   CurrentDependabot,
   CustomPropertyValue,
   DesiredActions,
+  DesiredAgents,
   DesiredDependabot,
 } from "./resources.ts";
 import type {
@@ -36,6 +38,8 @@ export interface CurrentState {
   readonly customProperties: Readonly<Record<string, CustomPropertyValue>>;
   readonly actions: CurrentActions;
   readonly dependabot: CurrentDependabot;
+  /** Agents secrets and variables; read only when the template declares them. */
+  readonly agents?: CurrentAgents;
   readonly copilot?: CurrentCopilotSettings;
   readonly teams: readonly TeamPermission[];
   readonly labels?: readonly Label[];
@@ -61,6 +65,7 @@ export interface DesiredState {
   readonly customProperties?: Readonly<Record<string, CustomPropertyValue>>;
   readonly actions?: DesiredActions;
   readonly dependabot?: DesiredDependabot;
+  readonly agents?: DesiredAgents;
   readonly teams?: readonly TeamPermission[];
   readonly labels?: readonly Label[];
   readonly rulesets?: readonly DesiredRuleset[];

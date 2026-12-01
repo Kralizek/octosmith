@@ -64,9 +64,9 @@ planner/evaluations and mutation sink excludes GitHub file reads/delivery,
 bootstrap operations and PR finishing without stripping files from desired
 state. On empty history, default-branch changes, rulesets and archival
 (`archived: true`) are deferred until Git bootstrap; API settings, teams,
-properties, Actions, Dependabot and environments otherwise reconcile normally.
-The result exposes safe deferred targets/reasons, not executable operations or
-secret/file contents.
+properties, Actions, Dependabot, Agents and environments otherwise reconcile
+normally. The result exposes safe deferred targets/reasons, not executable
+operations or secret/file contents.
 
 Configured deferred targets are recorded immediately after repository creation
 so metadata, runtime-value and state-read failures preserve bootstrap recovery

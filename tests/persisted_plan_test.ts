@@ -3624,3 +3624,101 @@ Deno.test("persisted artifact parsing rejects unsupported versions and invalid i
     "Invalid persisted plan",
   );
 });
+
+Deno.test("explicit Agents values ignore unrelated current names", () => {
+  const desired: DesiredState = {
+    repository: "sample",
+    template: "repository:sample",
+    agents: {
+      secrets: [{ name: "TOKEN", source: "TOKEN" }],
+      variables: [{ name: "REGION", value: "east" }],
+    },
+  };
+  const left = currentState({
+    agents: {
+      secrets: ["TOKEN", "UNRELATED_A"],
+      variables: [{ name: "REGION", value: "east" }, {
+        name: "UNRELATED_A",
+        value: "a",
+      }],
+    },
+  });
+  const right = currentState({
+    agents: {
+      secrets: ["TOKEN", "UNRELATED_B"],
+      variables: [{ name: "REGION", value: "east" }, {
+        name: "UNRELATED_B",
+        value: "b",
+      }],
+    },
+  });
+  const plan = buildPlan(left, desired);
+
+  assertEquals(
+    projectOwnedCurrentState(left, desired, plan.operations),
+    projectOwnedCurrentState(right, desired, plan.operations),
+  );
+  assertNotEquals(
+    projectOwnedCurrentState(left, { ...desired, collections: "strict" }),
+    projectOwnedCurrentState(right, { ...desired, collections: "strict" }),
+  );
+});
+
+Deno.test("persisted plans carry Agents operations without secret values", async () => {
+  const desired: DesiredState = {
+    repository: "sample",
+    template: "repository:legacy",
+    collections: "strict",
+    agents: {
+      secrets: [{ name: "FEED_CLIENT_ID", source: "FEED_SOURCE" }],
+      variables: [{ name: "FEED_URI_PREFIX", value: "https://feed" }],
+    },
+  };
+  const current = currentState({
+    agents: {
+      secrets: ["OLD_SECRET"],
+      variables: [{ name: "OLD_VARIABLE", value: "x" }],
+    },
+  });
+  const plan = buildPlan(current, desired);
+  assertEquals(plan.operations.map(({ type }) => type), [
+    "remove-agents-secret",
+    "set-agents-secret",
+    "remove-agents-variable",
+    "set-agents-variable",
+  ]);
+  assertEquals(
+    persistedOperationContract(current, plan.operations).secretSources,
+    ["FEED_SOURCE"],
+  );
+
+  const artifact = await createPersistedPlanArtifact(
+    legacyFixtureConfiguration(),
+    [{
+      desired,
+      current,
+      plan,
+      evaluations: buildApplyEvaluations(desired, plan.operations, current),
+    }],
+    new Date(0),
+  );
+  const serialized = JSON.stringify(artifact);
+  const parsed = parsePersistedPlanArtifact(JSON.parse(serialized));
+
+  assertEquals(parsed.resources[0].operations, plan.operations);
+  assertEquals(
+    parsed.resources[0].evaluations.map(({ type }) => type),
+    ["agents-secret", "agents-secret", "agents-variable", "agents-variable"],
+  );
+  // A stored secret operation names its runtime source; the value is resolved
+  // only at apply time. tests/secret_policy_test.ts checks the serialized plan
+  // never contains a resolved value.
+  assertEquals(
+    parsed.resources[0].operations.flatMap((operation) =>
+      operation.type === "set-agents-secret"
+        ? [Object.keys(operation.secret).sort()]
+        : []
+    ),
+    [["name", "source"]],
+  );
+});

@@ -7,6 +7,7 @@ import {
 } from "../mod.ts";
 import type { RepositoryStateSource } from "./state_source.ts";
 import { GitHubRequestError } from "./client.ts";
+import { withAgentsDiagnostics } from "./agents_errors.ts";
 import {
   assertBootstrapFileOwned,
   BOOTSTRAP_FILE_PATH,
@@ -25,6 +26,16 @@ export async function readCurrentState(
   const repository = desired.repository;
   if (desired.labels !== undefined && source.getLabels === undefined) {
     throw new Error("Repository state source does not support labels");
+  }
+  if (
+    (desired.agents?.secrets !== undefined &&
+      source.getAgentsSecrets === undefined) ||
+    (desired.agents?.variables !== undefined &&
+      source.getAgentsVariables === undefined)
+  ) {
+    throw new Error(
+      "Repository state source does not support Agents secrets and variables",
+    );
   }
   const strict = desired.collections === "strict";
   const githubOnly = options.scope === "github-only";
@@ -49,6 +60,8 @@ export async function readCurrentState(
     actionsSecrets,
     actionsVariables,
     dependabotSecrets,
+    agentsSecrets,
+    agentsVariables,
     teams,
     labels,
     rulesets,
@@ -73,6 +86,22 @@ export async function readCurrentState(
       : Promise.resolve([]),
     desired.dependabot?.secrets !== undefined
       ? source.getDependabotSecrets(repository)
+      : Promise.resolve([]),
+    desired.agents?.secrets !== undefined
+      ? withAgentsDiagnostics(
+        repository,
+        "secrets",
+        "read Agents secrets",
+        () => source.getAgentsSecrets!(repository),
+      )
+      : Promise.resolve([]),
+    desired.agents?.variables !== undefined
+      ? withAgentsDiagnostics(
+        repository,
+        "variables",
+        "read Agents variables",
+        () => source.getAgentsVariables!(repository),
+      )
       : Promise.resolve([]),
     desired.teams !== undefined
       ? source.getTeams(repository)
@@ -210,6 +239,26 @@ export async function readCurrentState(
           desired.dependabot?.secrets?.some((secret) => secret.name === name)
         ),
     },
+    ...(desired.agents !== undefined && {
+      agents: {
+        secrets: desired.agents.secrets === undefined
+          ? []
+          : strict
+          ? agentsSecrets
+          : agentsSecrets.filter((name) =>
+            desired.agents?.secrets?.some((secret) => secret.name === name)
+          ),
+        variables: desired.agents.variables === undefined
+          ? []
+          : strict
+          ? agentsVariables
+          : filterNamed(
+            agentsVariables,
+            desired.agents.variables.map((item) => item.name),
+            "name",
+          ),
+      },
+    }),
     ...(desired.labels !== undefined && {
       labels: strict
         ? labels

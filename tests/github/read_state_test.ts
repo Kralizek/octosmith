@@ -1,9 +1,10 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import type {
   CurrentRepositorySettings,
   DesiredState,
 } from "@octosmith/octosmith";
 import {
+  GitHubRequestError,
   readCurrentState,
   type RepositoryStateSource,
 } from "@octosmith/octosmith";
@@ -363,3 +364,151 @@ function fullDesired(): DesiredState {
     }],
   };
 }
+
+class AgentsStateSource extends FakeStateSource {
+  getAgentsSecrets(repository: string) {
+    this.calls.push("agents-secrets:" + repository);
+    return Promise.resolve(["OWNED_AGENT", "EXTRA_AGENT"]);
+  }
+
+  getAgentsVariables(repository: string) {
+    this.calls.push("agents-variables:" + repository);
+    return Promise.resolve([
+      { name: "OWNED_AGENT", value: "1" },
+      { name: "EXTRA_AGENT", value: "2" },
+    ]);
+  }
+}
+
+const agentsDesired: DesiredState = {
+  repository: "sample",
+  template: "code",
+  agents: {
+    secrets: [{ name: "OWNED_AGENT", source: "OWNED_AGENT" }],
+    variables: [{ name: "OWNED_AGENT", value: "1" }],
+  },
+};
+
+Deno.test("Agents values are read only when declared", async () => {
+  const source = new AgentsStateSource();
+  const state = await readCurrentState(source, {
+    repository: "sample",
+    template: "code",
+    actions: { secrets: [] },
+  });
+
+  assertEquals(state.agents, undefined);
+  assertEquals(
+    source.calls.some((call) => call.startsWith("agents-")),
+    false,
+  );
+
+  const secretsOnly = new AgentsStateSource();
+  const secretsState = await readCurrentState(secretsOnly, {
+    repository: "sample",
+    template: "code",
+    agents: { secrets: [] },
+  });
+  // Explicit mode owns only declared names, so an empty list owns nothing.
+  assertEquals(secretsState.agents, { secrets: [], variables: [] });
+  assertEquals(secretsOnly.calls.sort(), [
+    "agents-secrets:sample",
+    "settings:sample",
+  ]);
+});
+
+Deno.test("Agents values follow explicit and strict collection ownership", async () => {
+  assertEquals(
+    (await readCurrentState(new AgentsStateSource(), agentsDesired)).agents,
+    {
+      secrets: ["OWNED_AGENT"],
+      variables: [{ name: "OWNED_AGENT", value: "1" }],
+    },
+  );
+  assertEquals(
+    (await readCurrentState(new AgentsStateSource(), {
+      ...agentsDesired,
+      collections: "strict",
+    })).agents,
+    {
+      secrets: ["OWNED_AGENT", "EXTRA_AGENT"],
+      variables: [
+        { name: "OWNED_AGENT", value: "1" },
+        { name: "EXTRA_AGENT", value: "2" },
+      ],
+    },
+  );
+});
+
+Deno.test("unavailable Agents settings report a clear error", async () => {
+  for (
+    const [status, kind] of [[403, "variables"], [404, "secrets"]] as const
+  ) {
+    class UnavailableSource extends AgentsStateSource {
+      override getAgentsSecrets(repository: string) {
+        return kind === "secrets"
+          ? Promise.reject(
+            new GitHubRequestError(
+              status,
+              "Not Found",
+              JSON.stringify({ message: "Not Found" }),
+            ),
+          )
+          : super.getAgentsSecrets(repository);
+      }
+
+      override getAgentsVariables(repository: string) {
+        return kind === "variables"
+          ? Promise.reject(
+            new GitHubRequestError(
+              status,
+              "Forbidden",
+              JSON.stringify({
+                message:
+                  "Agent variables are not available for this organization",
+              }),
+            ),
+          )
+          : super.getAgentsVariables(repository);
+      }
+    }
+
+    const error = await assertRejects(
+      () => readCurrentState(new UnavailableSource(), agentsDesired),
+      Error,
+      "Cannot read Agents " + kind + " for repository sample",
+    );
+    assertStringIncludes(error.message, "GitHub returned " + status);
+    assertStringIncludes(
+      error.message,
+      "read access to the " +
+        (kind === "secrets" ? "Agent secrets" : "Agent variables") +
+        " repository permission",
+    );
+    if (kind === "variables") {
+      assertStringIncludes(
+        error.message,
+        "Agent variables are not available for this organization",
+      );
+    }
+    assertEquals(error.cause instanceof GitHubRequestError, true);
+  }
+
+  class FailingSource extends AgentsStateSource {
+    override getAgentsSecrets() {
+      return Promise.reject(new GitHubRequestError(500, "Server Error", ""));
+    }
+  }
+  await assertRejects(
+    () => readCurrentState(new FailingSource(), agentsDesired),
+    GitHubRequestError,
+  );
+});
+
+Deno.test("sources without Agents support reject Agents ownership", async () => {
+  await assertRejects(
+    () => readCurrentState(new FakeStateSource(), agentsDesired),
+    Error,
+    "does not support Agents secrets and variables",
+  );
+});

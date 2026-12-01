@@ -50,6 +50,8 @@ export type ApplyItemType =
   | "actions-variable"
   | "actions-secret"
   | "dependabot-secret"
+  | "agents-variable"
+  | "agents-secret"
   | "team-permission"
   | "label"
   | "ruleset"
@@ -82,6 +84,10 @@ export type Operation =
   | RemoveActionsSecretOperation
   | SetDependabotSecretOperation
   | RemoveDependabotSecretOperation
+  | SetAgentsVariableOperation
+  | RemoveAgentsVariableOperation
+  | SetAgentsSecretOperation
+  | RemoveAgentsSecretOperation
   | CreateRulesetOperation
   | UpdateRulesetOperation
   | DeleteRulesetOperation
@@ -194,6 +200,30 @@ export interface SetDependabotSecretOperation {
 /** Describes remove dependabot secret operation. */
 export interface RemoveDependabotSecretOperation {
   readonly type: "remove-dependabot-secret";
+  readonly secret: SecretName;
+}
+
+/** Describes set Agents variable operation. */
+export interface SetAgentsVariableOperation {
+  readonly type: "set-agents-variable";
+  readonly variable: Variable;
+}
+
+/** Describes remove Agents variable operation. */
+export interface RemoveAgentsVariableOperation {
+  readonly type: "remove-agents-variable";
+  readonly name: string;
+}
+
+/** Describes set Agents secret operation. */
+export interface SetAgentsSecretOperation {
+  readonly type: "set-agents-secret";
+  readonly secret: DesiredSecret;
+}
+
+/** Describes remove Agents secret operation. */
+export interface RemoveAgentsSecretOperation {
+  readonly type: "remove-agents-secret";
   readonly secret: SecretName;
 }
 

@@ -195,6 +195,34 @@ export function projectOwnedCurrentState(
     };
   }
 
+  if (desired.agents !== undefined) {
+    const currentAgents = current.agents ?? { secrets: [], variables: [] };
+    const agents: Record<string, unknown> = {};
+
+    if (desired.agents.secrets !== undefined && strict) {
+      const skippedNames = skipped("agents", "secret");
+      agents.secrets = currentAgents.secrets
+        .filter((name) => !skippedNames.has(name))
+        .sort();
+    }
+
+    if (desired.agents.variables !== undefined) {
+      const skippedNames = skipped("agents", "variable");
+      agents.variables = projectNamedCollection(
+        currentAgents.variables,
+        desired.agents.variables,
+        "name",
+        strict,
+      ).filter((item) =>
+        !skippedNames.has(String(Reflect.get(item as object, "name")))
+      );
+    }
+
+    if (Object.keys(agents).length > 0) {
+      projected.agents = agents;
+    }
+  }
+
   if (desired.labels !== undefined) {
     const byName = new Map(
       desired.labels.map((label) => [label.name.toLowerCase(), label]),

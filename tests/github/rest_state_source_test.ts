@@ -253,6 +253,255 @@ Deno.test("state source paginates array and wrapped collections", async () => {
   ]);
 });
 
+Deno.test("Agents collections follow total_count when GitHub caps page size", async () => {
+  const requests: string[] = [];
+  const names = Array.from({ length: 65 }, (_, index) => "ITEM_" + index);
+  const client: GitHubClient = {
+    request<T>(method: string, path: string): Promise<T> {
+      throw new Error("Unexpected request: " + method + " " + path);
+    },
+    get<T>(
+      path: string,
+      query: Readonly<Record<string, GitHubQueryValue>> = {},
+    ): Promise<T> {
+      const page = Number(query.page);
+      requests.push(path + "?page=" + page);
+      // GitHub caps Agents variables at 30 per page regardless of per_page.
+      const items = names.slice((page - 1) * 30, page * 30);
+      if (path === "/repos/acme/sample/agents/variables") {
+        return Promise.resolve({
+          total_count: names.length,
+          variables: items.map((name) => ({ name, value: "v-" + name })),
+        } as T);
+      }
+      if (path === "/repos/acme/sample/agents/secrets") {
+        return Promise.resolve({
+          total_count: names.length,
+          secrets: items.map((name) => ({ name })),
+        } as T);
+      }
+      throw new Error("Unexpected request: " + path);
+    },
+  };
+  const source = new GitHubRepositoryStateSource(client, "acme");
+
+  const [secrets, variables] = await Promise.all([
+    source.getAgentsSecrets("sample"),
+    source.getAgentsVariables("sample"),
+  ]);
+
+  assertEquals(secrets, names);
+  assertEquals(variables[64], { name: "ITEM_64", value: "v-ITEM_64" });
+  assertEquals(variables.length, 65);
+  assertEquals(requests.sort(), [
+    "/repos/acme/sample/agents/secrets?page=1",
+    "/repos/acme/sample/agents/secrets?page=2",
+    "/repos/acme/sample/agents/secrets?page=3",
+    "/repos/acme/sample/agents/variables?page=1",
+    "/repos/acme/sample/agents/variables?page=2",
+    "/repos/acme/sample/agents/variables?page=3",
+  ]);
+});
+
+Deno.test("Actions and environment variables are read past GitHub's 30-item page cap", async () => {
+  const requests: string[] = [];
+  const names = Array.from({ length: 31 }, (_, index) => "VAR_" + index);
+  const client: GitHubClient = {
+    request<T>(method: string, path: string): Promise<T> {
+      throw new Error("Unexpected request: " + method + " " + path);
+    },
+    get<T>(
+      path: string,
+      query: Readonly<Record<string, GitHubQueryValue>> = {},
+    ): Promise<T> {
+      const page = Number(query.page);
+      requests.push(path + "?page=" + page);
+      // per_page=100 is requested, but GitHub returns at most 30 variables.
+      const variables = names.slice((page - 1) * 30, page * 30).map((name) => ({
+        name,
+        value: name.toLowerCase(),
+      }));
+      if (path === "/repos/acme/sample/actions/variables") {
+        return Promise.resolve({ total_count: names.length, variables } as T);
+      }
+      if (path === "/repos/acme/sample/environments") {
+        return Promise.resolve({
+          total_count: 1,
+          environments: [{ name: "production" }],
+        } as T);
+      }
+      if (path === "/repos/acme/sample/environments/production/secrets") {
+        return Promise.resolve({ total_count: 0, secrets: [] } as T);
+      }
+      if (path === "/repos/acme/sample/environments/production/variables") {
+        return Promise.resolve({ total_count: names.length, variables } as T);
+      }
+      throw new Error("Unexpected request: " + path);
+    },
+  };
+  const source = new GitHubRepositoryStateSource(client, "acme");
+
+  const variables = await source.getActionsVariables("sample");
+  const environments = await source.getEnvironments("sample");
+
+  assertEquals(variables.map(({ name }) => name), names);
+  assertEquals(environments[0].variables.map(({ name }) => name), names);
+  assertEquals(
+    requests.filter((request) => request.includes("/actions/variables")),
+    [
+      "/repos/acme/sample/actions/variables?page=1",
+      "/repos/acme/sample/actions/variables?page=2",
+    ],
+  );
+});
+
+type ScriptedPage = {
+  readonly total?: number;
+  readonly names: readonly string[];
+};
+
+/**
+ * A client serving a wrapped variables listing. Each request for page 1 starts
+ * the next scripted attempt; the last attempt repeats.
+ */
+function scriptedVariablesClient(
+  attempts: readonly (readonly ScriptedPage[])[],
+  requests: string[] = [],
+): GitHubClient {
+  let attempt = -1;
+  return {
+    request<T>(method: string, path: string): Promise<T> {
+      throw new Error("Unexpected request: " + method + " " + path);
+    },
+    get<T>(
+      _path: string,
+      query: Readonly<Record<string, GitHubQueryValue>> = {},
+    ): Promise<T> {
+      const pageNumber = Number(query.page);
+      if (pageNumber === 1) {
+        attempt = Math.min(attempt + 1, attempts.length - 1);
+      }
+      requests.push(attempt + ":" + pageNumber);
+      const page = attempts[attempt][pageNumber - 1] ?? { names: [] };
+      return Promise.resolve({
+        ...(page.total !== undefined && { total_count: page.total }),
+        variables: page.names.map((name) => ({ name, value: "v" })),
+      } as T);
+    },
+  };
+}
+
+const variableNames = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, index) => "VAR_" + (from + index));
+const firstThirty = variableNames(0, 30);
+
+Deno.test("inconsistent wrapped listings under a stable count fail at once", async () => {
+  const cases = {
+    "an empty page before total_count is reached": [
+      { total: 40, names: firstThirty },
+      { total: 40, names: [] },
+    ],
+    "a repeated page": [
+      { total: 60, names: firstThirty },
+      { total: 60, names: firstThirty },
+    ],
+  };
+  for (const [scenario, pages] of Object.entries(cases)) {
+    const requests: string[] = [];
+    const source = new GitHubRepositoryStateSource(
+      scriptedVariablesClient([pages], requests),
+      "acme",
+    );
+    await assertRejects(
+      () => source.getActionsVariables("sample"),
+      Error,
+      "Incomplete listing of /repos/acme/sample/actions/variables",
+      scenario,
+    );
+    assertEquals(requests, ["0:1", "0:2"], scenario);
+  }
+});
+
+Deno.test("a listing that changes between pages restarts and skips no items", async () => {
+  // VAR_0 is deleted after page 1. GitHub reports the smaller total and the
+  // offsets shift, so VAR_30 moves onto page 1 and page 2 comes back empty.
+  // Accepting that pass would keep the deleted VAR_0 and miss VAR_30.
+  const requests: string[] = [];
+  const source = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([
+      [{ total: 31, names: firstThirty }, { total: 30, names: [] }],
+      [{ total: 30, names: variableNames(1, 31) }],
+    ], requests),
+    "acme",
+  );
+
+  assertEquals(
+    (await source.getActionsVariables("sample")).map(({ name }) => name),
+    variableNames(1, 31),
+  );
+  assertEquals(requests, ["0:1", "0:2", "1:1"]);
+});
+
+Deno.test("a listing that keeps changing fails after bounded restarts", async () => {
+  const requests: string[] = [];
+  const source = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([
+      [
+        { total: 31, names: firstThirty },
+        { total: 32, names: ["VAR_29", "VAR_30"] },
+      ],
+    ], requests),
+    "acme",
+  );
+
+  await assertRejects(
+    () => source.getActionsVariables("sample"),
+    Error,
+    "changed while it was read in each of 3 attempts",
+  );
+  assertEquals(requests, ["0:1", "0:2", "0:1", "0:2", "0:1", "0:2"]);
+});
+
+Deno.test("a count that disappears mid-read counts as a change", async () => {
+  const restarted: string[] = [];
+  const recovering = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([
+      [{ total: 31, names: firstThirty }, { names: [] }],
+      [{ total: 31, names: firstThirty }, { total: 31, names: ["VAR_30"] }],
+    ], restarted),
+    "acme",
+  );
+
+  assertEquals(
+    (await recovering.getActionsVariables("sample")).map(({ name }) => name),
+    variableNames(0, 31),
+  );
+  assertEquals(restarted, ["0:1", "0:2", "1:1", "1:2"]);
+
+  const persistent: string[] = [];
+  const failing = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([
+      [{ total: 31, names: firstThirty }, { names: [] }],
+    ], persistent),
+    "acme",
+  );
+  await assertRejects(
+    () => failing.getActionsVariables("sample"),
+    Error,
+    "changed while it was read in each of 3 attempts",
+  );
+  assertEquals(persistent, ["0:1", "0:2", "0:1", "0:2", "0:1", "0:2"]);
+});
+
+Deno.test("wrapped listings without total_count keep the page-size rule", async () => {
+  const source = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([[{ names: firstThirty }]]),
+    "acme",
+  );
+
+  assertEquals((await source.getActionsVariables("sample")).length, 30);
+});
+
 class MappingStateClient implements GitHubClient {
   request<T>(
     method: string,

@@ -67,6 +67,9 @@
     "dependabot": {
       "$ref": "#/$defs/dependabot"
     },
+    "agents": {
+      "$ref": "#/$defs/agents"
+    },
     "rulesets": {
       "type": "array",
       "items": {
@@ -652,6 +655,19 @@
       "properties": {
         "secrets": {
           "$ref": "#/$defs/secretList"
+        }
+      }
+    },
+    "agents": {
+      "type": "object",
+      "description": "Agents secrets and variables. Copilot cloud agent and Copilot code review read only these, not Actions, Codespaces, Dependabot or environment values.",
+      "additionalProperties": false,
+      "properties": {
+        "secrets": {
+          "$ref": "#/$defs/secretList"
+        },
+        "variables": {
+          "$ref": "#/$defs/variableList"
         }
       }
     },

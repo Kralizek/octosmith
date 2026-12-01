@@ -237,7 +237,7 @@
                 "type": "string"
               },
               "scope": {
-                "enum": ["actions", "dependabot", "environment"]
+                "enum": ["actions", "dependabot", "agents", "environment"]
               },
               "environment": {
                 "type": "string"
@@ -549,6 +549,96 @@
           "additionalProperties": false,
           "required": [
             "type",
+            "variable"
+          ],
+          "properties": {
+            "type": {
+              "const": "set-agents-variable"
+            },
+            "variable": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "value"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name"
+          ],
+          "properties": {
+            "type": {
+              "const": "remove-agents-variable"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "secret"
+          ],
+          "properties": {
+            "type": {
+              "const": "set-agents-secret"
+            },
+            "secret": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "source"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "secret"
+          ],
+          "properties": {
+            "type": {
+              "const": "remove-agents-secret"
+            },
+            "secret": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
             "ruleset"
           ],
           "properties": {
@@ -820,6 +910,8 @@
             "actions-variable",
             "actions-secret",
             "dependabot-secret",
+            "agents-variable",
+            "agents-secret",
             "team-permission",
             "label",
             "ruleset",

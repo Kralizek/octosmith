@@ -1222,6 +1222,7 @@ function emptyCurrentState(repository: string): CurrentState {
       variables: [],
     },
     dependabot: { secrets: [] },
+    agents: { secrets: [], variables: [] },
     teams: [],
     rulesets: [],
     environments: [],

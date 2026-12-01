@@ -14,6 +14,7 @@ export interface RepositoryCreationResourceSummary {
     | "custom_properties"
     | "actions"
     | "dependabot"
+    | "agents"
     | "environments"
     | "rulesets";
   readonly status: "resolved" | "not_applicable";
@@ -207,6 +208,10 @@ export function buildRepositoryCreationPreview(
   });
   summarize("dependabot", repository.dependabot, [], {
     secretCount: repository.dependabot?.secrets?.length ?? 0,
+  });
+  summarize("agents", repository.agents, [], {
+    secretCount: repository.agents?.secrets?.length ?? 0,
+    variableCount: repository.agents?.variables?.length ?? 0,
   });
   summarize(
     "environments",

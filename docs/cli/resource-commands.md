@@ -165,19 +165,19 @@ or retries an existing repository.
 
 Immediate reconciliation includes repository settings (except deferred fields),
 team permissions, custom properties, Actions settings/OIDC/variables/secrets,
-Dependabot secrets, and environments and their variables/secrets. Secret,
-collection-management and runtime-value policies are unchanged. Both execution
-and dry-run check participating runtime-backed values in the current
-environment. Missing values fail preflight before GitHub access by default.
-Execution reads each runtime value once, before repository creation, and every
-reconciliation pass and secret write in that invocation uses this snapshot; the
-provider is not queried again. With `--skip-missing-values`, only bindings with
-unavailable runtime values are skipped; other resources and bootstrap continue.
-Existing remote values are preserved, including under strict collection
-management. The text and JSON diagnostics identify skipped bindings and reasons
-without exposing values. This is an invocation-only exclusion, not persistent
-pending work: a later normal plan/apply with the values available reconciles
-them.
+Dependabot secrets, Agents variables/secrets, and environments and their
+variables/secrets. Secret, collection-management and runtime-value policies are
+unchanged. Both execution and dry-run check participating runtime-backed values
+in the current environment. Missing values fail preflight before GitHub access
+by default. Execution reads each runtime value once, before repository creation,
+and every reconciliation pass and secret write in that invocation uses this
+snapshot; the provider is not queried again. With `--skip-missing-values`, only
+bindings with unavailable runtime values are skipped; other resources and
+bootstrap continue. Existing remote values are preserved, including under strict
+collection management. The text and JSON diagnostics identify skipped bindings
+and reasons without exposing values. This is an invocation-only exclusion, not
+persistent pending work: a later normal plan/apply with the values available
+reconciles them.
 
 The secret policy is independent: `--include-secrets=true` opts into secrets
 under manual policy and `--include-secrets=false` honors the configured mode.
@@ -297,11 +297,12 @@ against an imaginary repository. Text and JSON report:
   Generated files cannot be predicted offline; the planned file count remains
   the declarative present-file count.
 - Concise desired-resource summaries for settings, teams, custom properties,
-  Actions, Dependabot, environments, and rulesets. `resolved` means configured
-  intent is known, not that any API operation has been calculated or performed.
-  `not_applicable` means there is no configured work in that category beyond
-  separately reported creation requirements. Collection and secret policies are
-  included; manual-policy secrets remain excluded unless execution opts in.
+  Actions, Dependabot, Agents, environments, and rulesets. `resolved` means
+  configured intent is known, not that any API operation has been calculated or
+  performed. `not_applicable` means there is no configured work in that category
+  beyond separately reported creation requirements. Collection and secret
+  policies are included; manual-policy secrets remain excluded unless execution
+  opts in.
 - Deferred execution-time work: name availability, remote classification
   verification, and exact GitHub reconciliation. Runtime availability is checked
   locally, but can change before execution. Secret and variable values, runtime

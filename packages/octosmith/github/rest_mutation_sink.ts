@@ -14,6 +14,8 @@ import type {
   Variable,
 } from "../mod.ts";
 import { type GitHubClient, GitHubRequestError } from "./client.ts";
+import { withAgentsDiagnostics } from "./agents_errors.ts";
+import { getAllWrappedPages } from "./pagination.ts";
 import {
   assertAuthenticatedPersonalOwner,
   assertOwnerSupportsOperation,
@@ -208,9 +210,10 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
     const validEndpoint = suffix !== undefined &&
       (endpoint === "environment"
         ? /^environments\/[^/]+$/.test(suffix)
-        : /^(?:(?:actions|dependabot)|environments\/[^/]+)\/secrets$/.test(
-          suffix,
-        ));
+        : /^(?:(?:actions|dependabot|agents)|environments\/[^/]+)\/secrets$/
+          .test(
+            suffix,
+          ));
     if (
       !validEndpoint ||
       match?.[1].toLowerCase() !== this.#owner.toLowerCase() ||
@@ -387,6 +390,58 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
           "DELETE",
           this.repo(repository) + "/dependabot/secrets/" +
             encodeURIComponent(operation.secret),
+        );
+        return;
+      case "set-agents-variable":
+        await withAgentsDiagnostics(
+          repository,
+          "variables",
+          "set Agents variable " + operation.variable.name,
+          () =>
+            this.#setVariable(
+              this.repo(repository) + "/agents/variables",
+              operation.variable,
+            ),
+        );
+        return;
+      case "remove-agents-variable":
+        await withAgentsDiagnostics(
+          repository,
+          "variables",
+          "remove Agents variable " + operation.name,
+          () =>
+            this.#client.request(
+              "DELETE",
+              this.repo(repository) + "/agents/variables/" +
+                encodeURIComponent(operation.name),
+            ),
+        );
+        return;
+      case "set-agents-secret":
+        // Covers the public-key read as well as the write.
+        await withAgentsDiagnostics(
+          repository,
+          "secrets",
+          "set Agents secret " + operation.secret.name,
+          () =>
+            this.setSecret(
+              this.repo(repository) + "/agents/secrets",
+              operation.secret.name,
+              operation.secret.source,
+            ),
+        );
+        return;
+      case "remove-agents-secret":
+        await withAgentsDiagnostics(
+          repository,
+          "secrets",
+          "remove Agents secret " + operation.secret,
+          () =>
+            this.#client.request(
+              "DELETE",
+              this.repo(repository) + "/agents/secrets/" +
+                encodeURIComponent(operation.secret),
+            ),
         );
         return;
       case "create-ruleset":
@@ -598,8 +653,21 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
     repository: string,
     variable: Variable,
   ): Promise<void> {
+    await this.#setVariable(
+      this.repo(repository) + "/actions/variables",
+      variable,
+    );
+  }
+
+  /**
+   * Create or update one repository variable under an Actions or Agents base.
+   *
+   * ECMAScript-private, so not reachable even from JavaScript, because `base`
+   * is not checked against the configured owner; the public entry points
+   * build it from the repository name.
+   */
+  async #setVariable(base: string, variable: Variable): Promise<void> {
     await this.verifyOwner();
-    const base = this.repo(repository) + "/actions/variables";
     const existing = await this.#client.request<unknown | undefined>(
       "GET",
       base + "/" + encodeURIComponent(variable.name),
@@ -999,29 +1067,6 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
   private repo(repository: string): string {
     return "/repos/" + encodeURIComponent(this.#owner) + "/" +
       encodeURIComponent(repository);
-  }
-}
-
-const PAGE_SIZE = 100;
-
-async function getAllWrappedPages<T>(
-  client: GitHubClient,
-  path: string,
-  field: string,
-): Promise<readonly T[]> {
-  const result: T[] = [];
-
-  for (let page = 1;; page++) {
-    const response = await client.get<Record<string, unknown>>(path, {
-      per_page: PAGE_SIZE,
-      page,
-    });
-    const items = Reflect.get(response, field) as readonly T[];
-    result.push(...items);
-
-    if (items.length < PAGE_SIZE) {
-      return result;
-    }
   }
 }
 

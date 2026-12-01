@@ -124,6 +124,7 @@ export interface RepositoryConfiguration {
   >;
   readonly actions?: ActionsConfiguration;
   readonly dependabot?: DependabotConfiguration;
+  readonly agents?: AgentsConfiguration;
   readonly teams?: readonly TeamPermissionConfiguration[];
   readonly labels?: readonly Label[];
   readonly rulesets?: readonly RulesetConfiguration[];
@@ -215,6 +216,15 @@ export interface ActionsConfiguration {
 /** Describes dependabot configuration. */
 export interface DependabotConfiguration {
   readonly secrets?: readonly SecretConfiguration[];
+}
+
+/**
+ * Describes Agents configuration: the secrets and variables GitHub passes to
+ * Copilot cloud agent and Copilot code review.
+ */
+export interface AgentsConfiguration {
+  readonly secrets?: readonly SecretConfiguration[];
+  readonly variables?: readonly VariableConfiguration[];
 }
 
 /** Describes selected actions configuration. */

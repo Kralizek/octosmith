@@ -26,6 +26,8 @@ export const arrayCompositionPolicies: Readonly<
   "actions.secrets": "secretDestination",
   "actions.variables": "variableDestination",
   "dependabot.secrets": "secretDestination",
+  "agents.secrets": "secretDestination",
+  "agents.variables": "variableDestination",
   "environments.*.secrets": "secretDestination",
   "environments.*.variables": "variableDestination",
   "rulesets.*.rules": "type",

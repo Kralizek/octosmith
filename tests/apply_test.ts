@@ -356,6 +356,8 @@ Deno.test("normal plan reports every missing prerequisite without reading state"
         "MISSING_VARIABLE",
         "MISSING_ACTIONS_SECRET",
         "MISSING_DEPENDABOT_SECRET",
+        "MISSING_AGENTS_VARIABLE",
+        "MISSING_AGENTS_SECRET",
         "MISSING_ENVIRONMENT_VARIABLE",
         "MISSING_ENVIRONMENT_SECRET",
       ],
@@ -408,7 +410,7 @@ Deno.test(
         });
 
         const report = results[0];
-        assertEquals(report.diagnostics?.length, 5);
+        assertEquals(report.diagnostics?.length, 7);
         assertEquals(
           report.diagnostics?.every((diagnostic) =>
             diagnostic.severity === "warning" &&
@@ -424,6 +426,10 @@ Deno.test(
         }]);
         assertEquals(executableResources[0].desired.actions?.secrets, []);
         assertEquals(executableResources[0].desired.dependabot?.secrets, []);
+        assertEquals(executableResources[0].desired.agents, {
+          secrets: [],
+          variables: [],
+        });
         assertEquals(
           executableResources[0].desired.environments?.[0].secrets,
           [],
@@ -473,11 +479,13 @@ Deno.test("apply keeps variable overrides separate from the secret provider", as
     assertEquals(variableLookups, [
       "AVAILABLE",
       "MISSING_VARIABLE",
+      "MISSING_AGENTS_VARIABLE",
       "MISSING_ENVIRONMENT_VARIABLE",
     ]);
     assertEquals(secretLookups, [
       "MISSING_ACTIONS_SECRET",
       "MISSING_DEPENDABOT_SECRET",
+      "MISSING_AGENTS_SECRET",
       "MISSING_ENVIRONMENT_SECRET",
     ]);
     assertEquals(planned[0].desired.actions?.variables, [
@@ -519,7 +527,7 @@ Deno.test(
       });
 
       assertEquals(results[0].status, "failed");
-      assertEquals(results[0].diagnostics?.length, 5);
+      assertEquals(results[0].diagnostics?.length, 7);
       assertEquals(
         results[0].diagnostics?.every((diagnostic) =>
           diagnostic.severity === "warning" &&
@@ -1436,6 +1444,9 @@ async function runtimeValuesConfigurationDirectory(): Promise<string> {
       "    secrets: [MISSING_ACTIONS_SECRET]",
       "  dependabot:",
       "    secrets: [MISSING_DEPENDABOT_SECRET]",
+      "  agents:",
+      "    variables: [MISSING_AGENTS_VARIABLE]",
+      "    secrets: [MISSING_AGENTS_SECRET]",
       "  environments:",
       "    - name: production",
       "      variables: [MISSING_ENVIRONMENT_VARIABLE]",

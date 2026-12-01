@@ -148,6 +148,13 @@ export function buildPlan(
       ).map((reference) => reference.target),
     ),
   );
+  planAgents(
+    current,
+    desired,
+    operations,
+    collections,
+    skipped.filter((reference) => reference.scope === "agents"),
+  );
   planTeams(current, desired, operations, collections);
   planLabels(current, desired, operations, collections);
   if (
@@ -533,6 +540,84 @@ function planDependabot(
   }
 }
 
+function planAgents(
+  current: CurrentState,
+  desired: DesiredState,
+  operations: Operation[],
+  collections: CollectionManagementMode,
+  skipped: readonly RuntimeReference[],
+): void {
+  if (desired.agents === undefined) {
+    return;
+  }
+
+  const existing = current.agents ?? { secrets: [], variables: [] };
+  const skippedNames = (kind: RuntimeReference["kind"]) =>
+    new Set(
+      skipped.filter((reference) => reference.kind === kind).map((reference) =>
+        reference.target
+      ),
+    );
+
+  if (desired.agents.secrets !== undefined) {
+    const secrets = desired.agents.secrets;
+    const skippedSecrets = skippedNames("secret");
+    assertUnique(secrets.map((secret) => secret.name), "Agents secret");
+
+    if (collections === "strict") {
+      const desiredNames = new Set(secrets.map((secret) => secret.name));
+
+      for (const secret of existing.secrets) {
+        if (!desiredNames.has(secret) && !skippedSecrets.has(secret)) {
+          operations.push({ type: "remove-agents-secret", secret });
+        }
+      }
+    }
+
+    // As with Actions secrets, GitHub never returns values, so every declared
+    // secret is written on each apply.
+    for (const secret of secrets) {
+      if (skippedSecrets.has(secret.name)) continue;
+      operations.push({ type: "set-agents-secret", secret });
+    }
+  }
+
+  if (desired.agents.variables !== undefined) {
+    const variables = desired.agents.variables;
+    const skippedVariables = skippedNames("variable");
+    assertUnique(variables.map((item) => item.name), "Agents variable");
+
+    if (collections === "strict") {
+      const desiredNames = new Set(variables.map((item) => item.name));
+
+      for (const variable of existing.variables) {
+        if (
+          !desiredNames.has(variable.name) &&
+          !skippedVariables.has(variable.name)
+        ) {
+          operations.push({
+            type: "remove-agents-variable",
+            name: variable.name,
+          });
+        }
+      }
+    }
+
+    const currentByName = new Map(
+      existing.variables.map((item) => [item.name, item]),
+    );
+
+    for (const variable of variables) {
+      if (skippedVariables.has(variable.name)) continue;
+      const actual = currentByName.get(variable.name);
+
+      if (!actual || actual.value !== variable.value) {
+        operations.push({ type: "set-agents-variable", variable });
+      }
+    }
+  }
+}
+
 function planRulesets(
   current: CurrentState,
   desired: DesiredState,
@@ -899,6 +984,20 @@ export function buildApplyEvaluations(
     }
   }
 
+  for (const variable of desired.agents?.variables ?? []) {
+    if (
+      !has((operation) =>
+        operation.type === "set-agents-variable" &&
+        operation.variable.name === variable.name
+      )
+    ) {
+      evaluations.push({
+        type: "agents-variable",
+        details: { name: variable.name },
+      });
+    }
+  }
+
   for (const label of desired.labels ?? []) {
     if (
       !has((operation) =>
@@ -1106,6 +1205,38 @@ function operationEvaluation(
     case "remove-dependabot-secret":
       return {
         type: "dependabot-secret",
+        details: { name: operation.secret, action: "remove" },
+        operation,
+      };
+    case "set-agents-variable":
+      return {
+        type: "agents-variable",
+        details: {
+          name: operation.variable.name,
+          action: current === undefined ||
+              (current.agents?.variables ?? []).some((variable) =>
+                variable.name === operation.variable.name
+              )
+            ? "update"
+            : "create",
+        },
+        operation,
+      };
+    case "remove-agents-variable":
+      return {
+        type: "agents-variable",
+        details: { name: operation.name, action: "remove" },
+        operation,
+      };
+    case "set-agents-secret":
+      return {
+        type: "agents-secret",
+        details: { name: operation.secret.name, action: "set" },
+        operation,
+      };
+    case "remove-agents-secret":
+      return {
+        type: "agents-secret",
         details: { name: operation.secret, action: "remove" },
         operation,
       };

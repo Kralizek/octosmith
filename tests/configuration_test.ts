@@ -1324,6 +1324,10 @@ Deno.test("normal runtime preflight collects every missing prerequisite", () => 
               secrets: ["MISSING_SECRET"],
             },
             dependabot: { secrets: ["MISSING_DEPENDABOT_SECRET"] },
+            agents: {
+              variables: ["MISSING_AGENTS_VARIABLE"],
+              secrets: [{ from: "MISSING_AGENTS_SOURCE", to: "TOKEN" }],
+            },
           },
         },
         { name: "sample", teams: [], properties: {} },
@@ -1339,12 +1343,35 @@ Deno.test("normal runtime preflight collects every missing prerequisite", () => 
     "MISSING_VARIABLE",
     "MISSING_SECRET",
     "MISSING_DEPENDABOT_SECRET",
+    "MISSING_AGENTS_VARIABLE",
+    "MISSING_AGENTS_SOURCE",
   ]);
-  assertEquals(error.diagnostics.map(({ name, code }) => [name, code]), [
-    ["MISSING_VARIABLE", "missing_variable"],
-    ["MISSING_SECRET", "missing_secret"],
-    ["MISSING_DEPENDABOT_SECRET", "missing_secret"],
-  ]);
+  assertEquals(
+    error.diagnostics.map(({ name, code, path }) => [name, code, path]),
+    [
+      [
+        "MISSING_VARIABLE",
+        "missing_variable",
+        "repository.actions.variables[0]",
+      ],
+      ["MISSING_SECRET", "missing_secret", "repository.actions.secrets[0]"],
+      [
+        "MISSING_DEPENDABOT_SECRET",
+        "missing_secret",
+        "repository.dependabot.secrets[0]",
+      ],
+      [
+        "MISSING_AGENTS_VARIABLE",
+        "missing_variable",
+        "repository.agents.variables[0]",
+      ],
+      [
+        "MISSING_AGENTS_SOURCE",
+        "missing_secret",
+        "repository.agents.secrets[0]",
+      ],
+    ],
+  );
 });
 
 Deno.test("runtime preflight preserves missing diagnostics on provider failure", () => {
@@ -1572,6 +1599,15 @@ Deno.test("resolves variable and secret binding forms", async () => {
         "    secrets:",
         "      - from: EXTERNAL_DEPENDABOT_SECRET",
         "        to: IMPORTED_DEPENDABOT_SECRET",
+        "  agents:",
+        "    secrets:",
+        "      - FEED_CLIENT_ID",
+        "      - from: SHARED_FEED_TENANT_ID",
+        "        to: FEED_TENANT_ID",
+        "    variables:",
+        "      - FEED_URI_PREFIX",
+        "      - name: REGION",
+        "        value: eu-north-1",
         "  environments:",
         "    - name: production",
         "      variables:",
@@ -1606,6 +1642,16 @@ Deno.test("resolves variable and secret binding forms", async () => {
       name: "IMPORTED_DEPENDABOT_SECRET",
       source: "EXTERNAL_DEPENDABOT_SECRET",
     }]);
+    assertEquals(desired.agents, {
+      secrets: [
+        { name: "FEED_CLIENT_ID", source: "FEED_CLIENT_ID" },
+        { name: "FEED_TENANT_ID", source: "SHARED_FEED_TENANT_ID" },
+      ],
+      variables: [
+        { name: "FEED_URI_PREFIX", value: "runtime:FEED_URI_PREFIX" },
+        { name: "REGION", value: "eu-north-1" },
+      ],
+    });
     assertEquals(desired.environments, [{
       name: "production",
       variables: [

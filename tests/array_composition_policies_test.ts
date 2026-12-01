@@ -60,7 +60,7 @@ function schemaNodeAt(path: string): SchemaNode {
 Deno.test("every primary repository collection has an explicit array composition policy", () => {
   // Do not descend through arrays. Nested arrays are intentionally optional:
   // they retain replacement semantics unless explicitly opted into merging.
-  const surfaces = ["", "actions", "dependabot"];
+  const surfaces = ["", "actions", "dependabot", "agents"];
   const missing = surfaces.flatMap((surface) => {
     const properties = schemaNodeAt(surface).properties ?? {};
     return Object.entries(properties)
