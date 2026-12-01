@@ -15,6 +15,8 @@ export interface RepositoryEventData {
   readonly errorCode?: RepositoryErrorCode;
   /** `true` when the failure happened before mutation and apply may be retried. */
   readonly retryable?: boolean;
+  /** Owned-state paths that changed, for `state_changed`; never values. */
+  readonly changed?: readonly string[];
 }
 
 /** Convert a repository report into a resource event. */
@@ -46,6 +48,7 @@ export function toRepositoryEvent(
       ...(report.error !== undefined && { error: report.error }),
       ...(report.errorCode !== undefined && { errorCode: report.errorCode }),
       ...(report.retryable !== undefined && { retryable: report.retryable }),
+      ...(report.changed !== undefined && { changed: report.changed }),
     },
   };
 }

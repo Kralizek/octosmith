@@ -158,6 +158,7 @@ export function reportFailedRepository(
     ...(error instanceof ApplyConflictError && {
       errorCode: error.code,
       retryable: error.retryable,
+      ...(error.changed !== undefined && { changed: error.changed }),
     }),
     ...(allDiagnostics.length > 0 && { diagnostics: allDiagnostics }),
   };

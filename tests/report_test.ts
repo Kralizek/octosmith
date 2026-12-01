@@ -202,6 +202,42 @@ Deno.test("failed reports carry stable codes for apply conflicts without changin
   }
 });
 
+Deno.test("state conflicts report changed paths in JSON and text", () => {
+  const changed = Array.from(
+    { length: 12 },
+    (_, index) => "settings.key" + String(index).padStart(2, "0"),
+  );
+  const failed = reportFailedRepository(
+    "repo-a",
+    new ApplyConflictError("state_changed", { retryable: true, changed }),
+    "repository:example",
+  );
+  assertEquals(failed.error, "Resource state changed after apply preparation");
+  assertEquals(failed.changed, changed);
+
+  const rendered = renderReport({
+    organization: "example-org",
+    startedAt: new Date(0),
+    completedAt: new Date(1),
+    repositories: [failed],
+  });
+  assertStringIncludes(
+    rendered,
+    "  ✗ Resource state changed after apply preparation\n" +
+      "    Changed: settings.key00, settings.key01",
+  );
+  assertStringIncludes(rendered, "settings.key09 and 2 more");
+  assertEquals(rendered.includes("settings.key10"), false);
+
+  assertEquals(
+    reportFailedRepository(
+      "repo-a",
+      new ApplyConflictError("state_changed", { retryable: true, changed: [] }),
+    ).changed,
+    undefined,
+  );
+});
+
 Deno.test("text renderer uses concise status icons and hides unchanged items", () => {
   const report: Report = {
     organization: "acme",

@@ -38,15 +38,26 @@ export class ApplyConflictError extends Error {
    * longer matches the changed state and must be recreated instead.
    */
   readonly retryable: boolean;
+  /**
+   * Owned-state paths that differed at the recheck, for `state_changed`.
+   * Paths name keys and collection members, never values.
+   */
+  readonly changed?: readonly string[];
 
   /** Create a conflict error with the canonical message for its code. */
   constructor(
     code: ApplyConflictCode,
-    options: { readonly retryable: boolean },
+    options: {
+      readonly retryable: boolean;
+      readonly changed?: readonly string[];
+    },
   ) {
     super(conflictMessages[code]);
     this.name = "ApplyConflictError";
     this.code = code;
     this.retryable = options.retryable;
+    if (options.changed !== undefined && options.changed.length > 0) {
+      this.changed = [...options.changed];
+    }
   }
 }

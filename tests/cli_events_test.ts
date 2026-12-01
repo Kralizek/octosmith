@@ -86,6 +86,7 @@ Deno.test("failed repository events carry additive error codes", () => {
       error: "Resource state changed after apply preparation",
       errorCode: "state_changed",
       retryable: true,
+      changed: ["settings.hasIssues"],
     },
     new Date("2026-09-20T11:00:00.000Z"),
   );
@@ -95,6 +96,7 @@ Deno.test("failed repository events carry additive error codes", () => {
     error: "Resource state changed after apply preparation",
     errorCode: "state_changed",
     retryable: true,
+    changed: ["settings.hasIssues"],
   });
 });
 

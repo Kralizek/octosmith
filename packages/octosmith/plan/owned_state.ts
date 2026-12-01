@@ -8,6 +8,7 @@ import type {
 } from "../mod.ts";
 import type { RuntimeReference } from "../configuration/runtime_references.ts";
 import { persistedOperationContract } from "./operation_contract.ts";
+import { canonicalize } from "./canonical.ts";
 
 /**
  * Semantic current state relevant to planning plus exact replay dependencies.
@@ -269,6 +270,100 @@ export function projectOwnedCurrentState(
   }
 
   return projected;
+}
+
+/**
+ * List the paths at which two owned-state projections differ.
+ *
+ * Paths name object keys and collection members only, never values, so they
+ * are safe to report even when the projection holds variable values or file
+ * contents. Collection members are identified by their `name`, `path`, `team`
+ * or `type` (for example `rulesets[protect-default-branch].enforcement`); other
+ * arrays are reported as a whole. Added or removed members are reported at the
+ * member path.
+ */
+export function diffOwnedCurrentState(
+  before: OwnedCurrentState,
+  after: OwnedCurrentState,
+): readonly string[] {
+  const changed: string[] = [];
+  collectDifferences(before, after, "", changed);
+  return changed;
+}
+
+const memberIdentities = ["name", "path", "team", "type"] as const;
+
+function collectDifferences(
+  before: unknown,
+  after: unknown,
+  path: string,
+  changed: string[],
+): void {
+  if (
+    JSON.stringify(canonicalize(before)) === JSON.stringify(canonicalize(after))
+  ) {
+    return;
+  }
+
+  if (isRecord(before) && isRecord(after)) {
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const key of [...keys].sort()) {
+      collectDifferences(
+        before[key],
+        after[key],
+        path === "" ? key : path + "." + key,
+        changed,
+      );
+    }
+    return;
+  }
+
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const identity = memberIdentity([...before, ...after]);
+    if (identity !== undefined) {
+      const byIdentity = (items: readonly unknown[]) =>
+        new Map(
+          items.map((item) => [
+            String((item as Record<string, unknown>)[identity]),
+            item,
+          ]),
+        );
+      const beforeMembers = byIdentity(before);
+      const afterMembers = byIdentity(after);
+      const members = new Set([
+        ...beforeMembers.keys(),
+        ...afterMembers.keys(),
+      ]);
+      for (const member of [...members].sort()) {
+        collectDifferences(
+          beforeMembers.get(member),
+          afterMembers.get(member),
+          path + "[" + member + "]",
+          changed,
+        );
+      }
+      return;
+    }
+  }
+
+  changed.push(path === "" ? "(state)" : path);
+}
+
+function memberIdentity(
+  items: readonly unknown[],
+): (typeof memberIdentities)[number] | undefined {
+  if (items.length === 0 || !items.every(isRecord)) {
+    return undefined;
+  }
+
+  return memberIdentities.find((identity) => {
+    const values = items.map((item) => item[identity]);
+    return values.every((value) => typeof value === "string");
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function projectShape(current: unknown, desired: unknown): unknown {

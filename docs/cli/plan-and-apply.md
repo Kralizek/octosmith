@@ -139,7 +139,8 @@ flag:
   "items": [],
   "error": "Resource state changed after apply preparation",
   "errorCode": "state_changed",
-  "retryable": true
+  "retryable": true,
+  "changed": ["rulesets[protect-default-branch].enforcement"]
 }
 ```
 
@@ -147,6 +148,22 @@ flag:
 outside the configured scope. Authentication, permission, rate-limit and
 transport errors while re-reading the repository fail it with their own message,
 without `errorCode` or `retryable`.
+
+For `state_changed`, `changed` lists the owned-state paths that differed between
+preparation and the recheck. Paths name settings keys and collection members
+(rulesets, teams, variables, environments and managed files, by name or path),
+never values, so variable values and file contents are not exposed. The text
+report shows the first ten under the error:
+
+```text
+✗ repo-a [repository:example] — failed
+  ✗ Resource state changed after apply preparation
+    Changed: rulesets[protect-default-branch].enforcement
+```
+
+A fresh pull-request-mode apply reports a managed file change as
+`managedFileBlobs[<path>]` (and `files[<path>].content` for `exact` files). A
+saved plan whose target branch advanced reports `filesBaseSha`.
 
 `retryable` is `true` for fresh `apply`, which builds a new plan from live state
 when rerun. It is `false` for `apply --plan`: the saved plan no longer matches

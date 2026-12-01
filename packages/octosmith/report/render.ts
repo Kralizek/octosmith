@@ -40,6 +40,10 @@ export function renderReport(
     ) {
       lines.push("  ✗ " + repository.error);
     }
+
+    if (repository.changed !== undefined && repository.changed.length > 0) {
+      lines.push("    Changed: " + summarizeChanged(repository.changed));
+    }
   }
 
   const unmatchedByType = new Map<
@@ -294,6 +298,15 @@ function renderRepository(repository: RepositoryReport): string {
 
   return statusSymbol(repository.status) + " " +
     repository.repository + template + " — " + repository.status;
+}
+
+const changedPathLimit = 10;
+
+function summarizeChanged(changed: readonly string[]): string {
+  const shown = changed.slice(0, changedPathLimit).join(", ");
+  return changed.length > changedPathLimit
+    ? shown + " and " + (changed.length - changedPathLimit) + " more"
+    : shown;
 }
 
 function renderItem(item: ApplyItemReport): string {
