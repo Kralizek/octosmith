@@ -208,9 +208,10 @@ GITHUB_TOKEN=... octosmith apply --path ./configuration --continue-on-conflict
 
 This is safe because the recheck runs before anything is written to that
 repository. A partially applied repository, a failed operation, or any other
-error still stops the run. The command exits non-zero if any repository failed:
-`3` when every failure is a retryable conflict, otherwise `1`. The flag also
-applies to `apply --plan`.
+error still stops the run. Failures after the recheck are never marked
+`retryable`, even when they carry a conflict `errorCode`. The command exits
+non-zero if any repository failed: `3` when every failure is a retryable
+conflict, otherwise `1`. The flag also applies to `apply --plan`.
 
 ## Secret opt-in
 

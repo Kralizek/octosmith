@@ -33,6 +33,8 @@ class FakeRuntime implements ApplyRuntime {
   readonly brokenOnRecheck = new Set<string>();
   /** Repositories whose operations fail during mutation. */
   readonly failOnApply = new Set<string>();
+  /** Repositories whose mutation phase throws a typed retryable conflict. */
+  readonly conflictOnApply = new Set<string>();
 
   constructor(
     readonly repositories: readonly RepositoryMetadata[],
@@ -103,6 +105,11 @@ class FakeRuntime implements ApplyRuntime {
   ): Promise<ApplyPlanResult> {
     const plan = resource.plan;
     this.applied.push(plan);
+    if (this.conflictOnApply.has(plan.repository)) {
+      return Promise.reject(
+        new ApplyConflictError("state_changed", { retryable: true }),
+      );
+    }
     const failed = this.failOnApply.has(plan.repository);
 
     return Promise.resolve({
@@ -710,6 +717,46 @@ for (
     },
   );
 }
+
+Deno.test("a typed conflict thrown during mutation is never retryable", async () => {
+  const root = await configurationDirectory(undefined, [
+    "first",
+    "second",
+    "third",
+  ]);
+  try {
+    const runtime = new FakeRuntime([
+      metadata("first"),
+      metadata("second"),
+      metadata("third"),
+    ]);
+    runtime.conflictOnApply.add("first");
+    const output: string[] = [];
+    const code = await main(
+      ["apply", "--path", root, "--format", "json", "--continue-on-conflict"],
+      {
+        runtime,
+        write: (value) => output.push(value),
+        writeError: () => {},
+      },
+    );
+
+    assertEquals(code, 1);
+    assertEquals(runtime.applied.map((plan) => plan.repository), ["first"]);
+    const report = JSON.parse(output.join("\n"));
+    assertEquals(
+      report.repositories.map((item: RepositoryReport) => [
+        item.repository,
+        item.status,
+        item.errorCode,
+        item.retryable,
+      ]),
+      [["first", "failed", "state_changed", false]],
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
 
 for (
   const scenario of [

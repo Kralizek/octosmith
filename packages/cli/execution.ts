@@ -96,7 +96,12 @@ export async function executeExecutableResources(
         break;
       }
     } catch (error) {
-      await onRepositoryApplied(failedReport(resource, error));
+      // Anything thrown once mutation has started may follow partial writes,
+      // so it is never reported as retryable, even if it is a typed conflict.
+      const report = failedReport(resource, error);
+      await onRepositoryApplied(
+        report.retryable === true ? { ...report, retryable: false } : report,
+      );
       break;
     }
   }
