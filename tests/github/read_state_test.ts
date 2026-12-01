@@ -476,12 +476,14 @@ Deno.test("unavailable Agents settings report a clear error", async () => {
     const error = await assertRejects(
       () => readCurrentState(new UnavailableSource(), agentsDesired),
       Error,
-      "Agents " + kind + " are not available for repository sample",
+      "Cannot read Agents " + kind + " for repository sample",
     );
     assertStringIncludes(error.message, "GitHub returned " + status);
     assertStringIncludes(
       error.message,
-      kind === "secrets" ? "Agent secrets" : "Agent variables",
+      "read access to the " +
+        (kind === "secrets" ? "Agent secrets" : "Agent variables") +
+        " repository permission",
     );
     if (kind === "variables") {
       assertStringIncludes(

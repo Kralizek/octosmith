@@ -355,6 +355,87 @@ Deno.test("Actions and environment variables are read past GitHub's 30-item page
   );
 });
 
+/** A client serving one wrapped variables listing from scripted pages. */
+function scriptedVariablesClient(
+  pages: readonly {
+    readonly total?: number;
+    readonly names: readonly string[];
+  }[],
+): GitHubClient {
+  return {
+    request<T>(method: string, path: string): Promise<T> {
+      throw new Error("Unexpected request: " + method + " " + path);
+    },
+    get<T>(
+      _path: string,
+      query: Readonly<Record<string, GitHubQueryValue>> = {},
+    ): Promise<T> {
+      const page = pages[Number(query.page) - 1] ?? { names: [] };
+      return Promise.resolve({
+        ...(page.total !== undefined && { total_count: page.total }),
+        variables: page.names.map((name) => ({ name, value: "v" })),
+      } as T);
+    },
+  };
+}
+
+const firstThirty = Array.from({ length: 30 }, (_, index) => "VAR_" + index);
+
+Deno.test("incomplete wrapped listings fail instead of returning partial state", async () => {
+  const cases = {
+    "an empty page before total_count is reached": [
+      { total: 40, names: firstThirty },
+      { total: 40, names: [] },
+    ],
+    "a repeated page": [
+      { total: 60, names: firstThirty },
+      { total: 60, names: firstThirty },
+    ],
+    "growth while the listing is read": [
+      { total: 31, names: firstThirty },
+      { total: 32, names: ["VAR_29", "VAR_30"] },
+    ],
+  };
+  for (const [scenario, pages] of Object.entries(cases)) {
+    const source = new GitHubRepositoryStateSource(
+      scriptedVariablesClient(pages),
+      "acme",
+    );
+    await assertRejects(
+      () => source.getActionsVariables("sample"),
+      Error,
+      "Incomplete listing of /repos/acme/sample/actions/variables",
+      scenario,
+    );
+  }
+});
+
+Deno.test("wrapped listings accept a collection that shrinks while it is read", async () => {
+  // VAR_0 is deleted between pages: GitHub reports the smaller total and the
+  // offsets shift, so the second page is empty.
+  const source = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([
+      { total: 31, names: firstThirty },
+      { total: 30, names: [] },
+    ]),
+    "acme",
+  );
+
+  assertEquals(
+    (await source.getActionsVariables("sample")).map(({ name }) => name),
+    firstThirty,
+  );
+});
+
+Deno.test("wrapped listings without total_count keep the page-size rule", async () => {
+  const source = new GitHubRepositoryStateSource(
+    scriptedVariablesClient([{ names: firstThirty }]),
+    "acme",
+  );
+
+  assertEquals((await source.getActionsVariables("sample")).length, 30);
+});
+
 class MappingStateClient implements GitHubClient {
   request<T>(
     method: string,

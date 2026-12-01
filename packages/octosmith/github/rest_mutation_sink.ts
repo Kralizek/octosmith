@@ -14,6 +14,7 @@ import type {
   Variable,
 } from "../mod.ts";
 import { type GitHubClient, GitHubRequestError } from "./client.ts";
+import { withAgentsDiagnostics } from "./agents_errors.ts";
 import {
   assertAuthenticatedPersonalOwner,
   assertOwnerSupportsOperation,
@@ -391,30 +392,55 @@ export class GitHubRepositoryMutationSink implements RepositoryMutationSink {
         );
         return;
       case "set-agents-variable":
-        await this.setVariable(
-          this.repo(repository) + "/agents/variables",
-          operation.variable,
+        await withAgentsDiagnostics(
+          repository,
+          "variables",
+          "set Agents variable " + operation.variable.name,
+          () =>
+            this.setVariable(
+              this.repo(repository) + "/agents/variables",
+              operation.variable,
+            ),
         );
         return;
       case "remove-agents-variable":
-        await this.#client.request(
-          "DELETE",
-          this.repo(repository) + "/agents/variables/" +
-            encodeURIComponent(operation.name),
+        await withAgentsDiagnostics(
+          repository,
+          "variables",
+          "remove Agents variable " + operation.name,
+          () =>
+            this.#client.request(
+              "DELETE",
+              this.repo(repository) + "/agents/variables/" +
+                encodeURIComponent(operation.name),
+            ),
         );
         return;
       case "set-agents-secret":
-        await this.setSecret(
-          this.repo(repository) + "/agents/secrets",
-          operation.secret.name,
-          operation.secret.source,
+        // Covers the public-key read as well as the write.
+        await withAgentsDiagnostics(
+          repository,
+          "secrets",
+          "set Agents secret " + operation.secret.name,
+          () =>
+            this.setSecret(
+              this.repo(repository) + "/agents/secrets",
+              operation.secret.name,
+              operation.secret.source,
+            ),
         );
         return;
       case "remove-agents-secret":
-        await this.#client.request(
-          "DELETE",
-          this.repo(repository) + "/agents/secrets/" +
-            encodeURIComponent(operation.secret),
+        await withAgentsDiagnostics(
+          repository,
+          "secrets",
+          "remove Agents secret " + operation.secret,
+          () =>
+            this.#client.request(
+              "DELETE",
+              this.repo(repository) + "/agents/secrets/" +
+                encodeURIComponent(operation.secret),
+            ),
         );
         return;
       case "create-ruleset":

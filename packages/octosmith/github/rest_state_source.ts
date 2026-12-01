@@ -488,12 +488,22 @@ async function getAllPages<T>(
   }
 }
 
-async function getAllWrappedPages<T>(
+/**
+ * Read every page of a wrapped, named collection.
+ *
+ * When GitHub reports `total_count`, the listing must end with exactly that
+ * many distinct names, judged against the latest page's count so a collection
+ * that shrinks while being read is still accepted. A premature empty page, a
+ * repeated page, or growth during the read fails instead of returning a
+ * partial snapshot that strict reconciliation could act on.
+ */
+async function getAllWrappedPages<T extends { readonly name: string }>(
   client: GitHubClient,
   path: string,
   field: string,
 ): Promise<readonly T[]> {
   const result: T[] = [];
+  let total: number | undefined;
 
   for (let page = 1;; page++) {
     const response = await client.get<Record<string, unknown>>(path, {
@@ -501,20 +511,37 @@ async function getAllWrappedPages<T>(
       page,
     });
     const items = Reflect.get(response, field) as readonly T[];
+    const reported = Reflect.get(response, "total_count");
     result.push(...items);
-    const total = Reflect.get(response, "total_count");
+    total = typeof reported === "number" ? reported : undefined;
 
     // Some endpoints cap per_page below PAGE_SIZE (variables allow 30), so a
-    // short page only ends the listing when no total says otherwise.
+    // short page only ends the listing when no total says otherwise. Each
+    // non-empty page adds items, so this ends after at most `total` pages.
     if (
       items.length === 0 ||
-      (typeof total === "number"
-        ? result.length >= total
-        : items.length < PAGE_SIZE)
+      (total !== undefined ? result.length >= total : items.length < PAGE_SIZE)
     ) {
-      return result;
+      break;
     }
   }
+
+  if (total === undefined) {
+    return result;
+  }
+
+  const distinct = [
+    ...new Map(result.map((item) => [item.name, item])).values(),
+  ];
+  if (distinct.length !== total) {
+    throw new Error(
+      "Incomplete listing of " + path + ": GitHub reported " + total +
+        " items but returned " + distinct.length + " distinct items. " +
+        "The collection may have changed while it was read; run again to " +
+        "plan against a consistent snapshot.",
+    );
+  }
+  return distinct;
 }
 
 function mapAllowedActions(

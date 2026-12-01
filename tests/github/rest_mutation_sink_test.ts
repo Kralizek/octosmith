@@ -1,12 +1,18 @@
 import sodium from "libsodium-wrappers";
 import { buildPlan } from "@octosmith/octosmith";
-import { assert, assertEquals, assertRejects } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   FetchGitHubClient,
   type GitHubClient,
   type GitHubQueryValue,
   GitHubRepositoryMutationSink,
   GitHubRepositoryStateSource,
+  GitHubRequestError,
 } from "@octosmith/octosmith";
 import { currentState } from "../plan/fixtures.ts";
 
@@ -1436,6 +1442,102 @@ Deno.test("personal owners may write Agents secrets on their own repositories", 
     "does not match configured personal owner",
   );
   assertEquals(calls, ["GET /user"]);
+});
+
+Deno.test("Agents mutations explain 403 and 404 without exposing secret values", async () => {
+  const failing = (
+    status: number,
+    message: string,
+    on: (method: string, path: string) => boolean,
+  ): GitHubClient => ({
+    request<T>(
+      method: string,
+      path: string,
+    ): Promise<T> {
+      if (on(method, path)) {
+        return Promise.reject(
+          new GitHubRequestError(status, "Error", JSON.stringify({ message })),
+        );
+      }
+      // Variable lookups report "missing", so a set uses POST.
+      return Promise.resolve(undefined as T);
+    },
+    get<T>(path: string): Promise<T> {
+      if (on("GET", path)) {
+        return Promise.reject(
+          new GitHubRequestError(status, "Error", JSON.stringify({ message })),
+        );
+      }
+      return Promise.resolve({ key_id: "key-1", key: "unused" } as T);
+    },
+  });
+  const sink = (client: GitHubClient) =>
+    new GitHubRepositoryMutationSink({
+      client,
+      owner: "acme",
+      secretValue: () => "super-secret-value",
+    });
+
+  const cases = [
+    {
+      name: "public-key read",
+      client: failing(
+        403,
+        "Resource not accessible by integration",
+        (method, path) =>
+          method === "GET" && path.endsWith("/agents/secrets/public-key"),
+      ),
+      operation: {
+        type: "set-agents-secret",
+        secret: { name: "FEED_CLIENT_ID", source: "FEED_SOURCE" },
+      },
+      expected: "Cannot set Agents secret FEED_CLIENT_ID for repository sample",
+      permission: "write access to the Agent secrets repository permission",
+    },
+    {
+      name: "variable write",
+      client: failing(
+        403,
+        "Resource not accessible by integration",
+        (method) => method === "POST",
+      ),
+      operation: {
+        type: "set-agents-variable",
+        variable: { name: "REGION", value: "eu-north-1" },
+      },
+      expected: "Cannot set Agents variable REGION for repository sample",
+      permission: "write access to the Agent variables repository permission",
+    },
+    {
+      name: "variable removal",
+      client: failing(404, "Not Found", (method) => method === "DELETE"),
+      operation: { type: "remove-agents-variable", name: "OLD" },
+      expected: "may also have been removed already",
+      permission: "write access to the Agent variables repository permission",
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const error = await assertRejects(
+      () => sink(item.client).apply("sample", item.operation),
+      Error,
+      item.expected,
+      item.name,
+    );
+    assertStringIncludes(error.message, item.permission);
+    assertStringIncludes(error.message, "GitHub returned");
+    assertEquals(error.cause instanceof GitHubRequestError, true);
+    assertEquals(error.message.includes("super-secret-value"), false);
+  }
+
+  await assertRejects(
+    () =>
+      sink(failing(500, "boom", (method) => method === "DELETE")).apply(
+        "sample",
+        { type: "remove-agents-secret", secret: "OLD" },
+      ),
+    GitHubRequestError,
+  );
 });
 
 class StatefulRulesetClient implements GitHubClient {

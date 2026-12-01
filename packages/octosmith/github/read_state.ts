@@ -7,6 +7,7 @@ import {
 } from "../mod.ts";
 import type { RepositoryStateSource } from "./state_source.ts";
 import { GitHubRequestError } from "./client.ts";
+import { withAgentsDiagnostics } from "./agents_errors.ts";
 import {
   assertBootstrapFileOwned,
   BOOTSTRAP_FILE_PATH,
@@ -87,16 +88,18 @@ export async function readCurrentState(
       ? source.getDependabotSecrets(repository)
       : Promise.resolve([]),
     desired.agents?.secrets !== undefined
-      ? readAgents(
+      ? withAgentsDiagnostics(
         repository,
         "secrets",
+        "read Agents secrets",
         () => source.getAgentsSecrets!(repository),
       )
       : Promise.resolve([]),
     desired.agents?.variables !== undefined
-      ? readAgents(
+      ? withAgentsDiagnostics(
         repository,
         "variables",
+        "read Agents variables",
         () => source.getAgentsVariables!(repository),
       )
       : Promise.resolve([]),
@@ -290,37 +293,6 @@ export async function readCurrentState(
     ...(filesBaseSha !== undefined && { filesBaseSha }),
     files,
   };
-}
-
-/**
- * Read an Agents collection, turning GitHub's "not found" and "forbidden"
- * answers into an error that names the setting rather than a bare HTTP failure.
- */
-async function readAgents<T>(
-  repository: string,
-  kind: "secrets" | "variables",
-  read: () => Promise<readonly T[]>,
-): Promise<readonly T[]> {
-  try {
-    return await read();
-  } catch (error) {
-    if (
-      !(error instanceof GitHubRequestError) ||
-      (error.status !== 403 && error.status !== 404)
-    ) {
-      throw error;
-    }
-    const permission = kind === "secrets" ? "Agent secrets" : "Agent variables";
-    throw new Error(
-      "Agents " + kind + " are not available for repository " + repository +
-        " (GitHub returned " + error.status +
-        (error.details?.message ? ": " + error.details.message : "") +
-        "). Check that Copilot cloud agent is available to the repository's " +
-        "plan and organization, and that the token has the " + permission +
-        " repository permission.",
-      { cause: error },
-    );
-  }
 }
 
 function filterSparseEnvironments(
