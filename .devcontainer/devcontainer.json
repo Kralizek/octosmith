@@ -16,7 +16,8 @@
       }
     }
   },
-  "initializeCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File .devcontainer/init.ps1",
-  "runArgs": ["--env-file", ".devcontainer/.env.local"],
-  "postCreateCommand": "go install github.com/bcdxn/opencli/cmd/ocli@v1.3.0"
+  "initializeCommand": "gh auth token > .devcontainer/.gh-token || exit 0",
+  "postCreateCommand": "go install github.com/bcdxn/opencli/cmd/ocli@v1.3.0",
+  "postStartCommand": "bash .devcontainer/github-auth.sh",
+  "waitFor": "postStartCommand"
 }
