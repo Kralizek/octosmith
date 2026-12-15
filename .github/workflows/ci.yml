@@ -47,7 +47,10 @@ jobs:
           echo "$OPENCLI_SHA256  $archive" \
             | sha256sum --check --status
           if [[ "$OPENCLI_ARCHIVE" == *.zip ]]; then
-            unzip -o "$archive" ocli.exe -d "$RUNNER_TEMP"
+            # windows-latest no longer ships unzip; Expand-Archive is built into Windows.
+            OPENCLI_ARCHIVE_PATH="$archive" pwsh -NoProfile -NonInteractive -Command \
+              'Expand-Archive -LiteralPath $env:OPENCLI_ARCHIVE_PATH -DestinationPath (Join-Path $env:RUNNER_TEMP opencli) -Force'
+            cp "$RUNNER_TEMP/opencli/ocli.exe" "$RUNNER_TEMP/"
           else
             tar -xzf "$archive" -C "$RUNNER_TEMP" ocli
             chmod +x "$RUNNER_TEMP/ocli"
