@@ -15,3 +15,5 @@ packages/octosmith/configuration/schemas/
 
 .env
 .env.local
+# GitHub token handed from the host to the dev container (see .devcontainer/github-auth.sh)
+.devcontainer/.gh-token
